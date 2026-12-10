@@ -8,7 +8,7 @@
  *     執行身分：我　／　誰可以存取：所有人 → 部署 → 授權
  *  4. 複製「網頁應用程式網址」，貼到網頁的「設定 → 雲端同步」
  *
- * 試算表會自動產生三個工作表：商品主檔（各店共用）、效期批次、下架紀錄（以「分店」欄區分）
+ * 試算表會自動產生三個工作表：商品主檔（各店共用）、效期批次、下架紀錄（以「分店」欄區分，存檔時自動依分店排序）
  * 請不要手動改 id 欄，也不要更改第一列標題。
  */
 
@@ -118,7 +118,24 @@ function readT(t) {
       return o;
     });
 }
+/* 寫入前排序，讓試算表依分店整齊排列（商品主檔依廠商、商品名） */
+const SORT_BY = {
+  products: ['vendor', 'name', 'barcode'],
+  batches: ['store', 'expiry', 'barcode'],
+  removals: ['store', 'date', 'createdAt', 'barcode'],
+};
+function sortRows(t, rows) {
+  const keys = SORT_BY[t];
+  return rows.slice().sort(function (a, b) {
+    for (let i = 0; i < keys.length; i++) {
+      const x = String(a[keys[i]] || ''), y = String(b[keys[i]] || '');
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    return 0;
+  });
+}
 function writeT(t, rows) {
+  rows = sortRows(t, rows);
   const sh = sheetOf(t), def = SHEETS[t];
   const need = rows.length + 1;
   if (sh.getMaxRows() < need) sh.insertRowsAfter(sh.getMaxRows(), need - sh.getMaxRows());
