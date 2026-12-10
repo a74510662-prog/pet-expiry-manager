@@ -15,6 +15,7 @@
   --done:#444;--donebg:#e9e9e9;--ok:#2f7a47;--okbg:#e2f2e6;
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0}
 body{font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.5}
 button,input,select,textarea{font:inherit}
@@ -31,6 +32,12 @@ small{color:var(--muted);font-weight:400}
 .store{font-weight:700;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
 .store.empty{opacity:.75;font-weight:400;font-size:15px}
 .sub{font-size:12px;opacity:.8}
+.sync-badge{border:0;border-radius:20px;padding:4px 11px;font-size:13px;font-weight:700;cursor:pointer;background:rgba(255,255,255,.65);color:var(--ink-on);white-space:nowrap}
+.sync-badge.cloud{background:#2f7a47;color:#fff}
+.sync-badge.busy{background:#5a3a00;color:#ffe082}
+.sync-badge.err{background:var(--pend);color:#fff}
+.cloud-ok{color:var(--ok);font-weight:700}
+.cloud-err{color:var(--pend);font-weight:700}
 .scanbar{flex:1;display:flex;gap:6px;min-width:240px}
 .scanbar input{flex:1;font-size:19px;padding:9px 12px;border:3px solid transparent;border-radius:10px;outline:none;min-width:0;background:#fff;color:var(--ink)}
 .scanbar input:focus{border-color:#ff8f00;box-shadow:0 0 0 3px rgba(255,143,0,.3)}
@@ -172,6 +179,7 @@ h3{margin:0 0 10px;font-size:18px}
       <span class="logo">🐾</span>
       <div><div class="store" id="storeName"></div><div class="sub">商品效期管理</div></div>
     </div>
+    <button type="button" class="sync-badge" id="syncBadge"></button>
     <form class="scanbar" id="scanForm" autocomplete="off">
       <input id="scanInput" placeholder="📷 掃描或輸入商品條碼後按 Enter" autocomplete="off" spellcheck="false">
       <button type="submit">查詢</button>
@@ -254,42 +262,204 @@ const daysText = days => days < 0 ? `<b class="red">已過期 ${-days} 天</b>` 
 /* =====================================================================
  *  Storage 層（所有資料存取集中在這裡）
  *  ---------------------------------------------------------------------
- *  目前用 LocalAdapter 存在瀏覽器 localStorage。
- *  日後要改接 Google 試算表：寫一個有相同 read(table)/write(table, rows)
- *  介面的 SheetsAdapter（例如呼叫 Apps Script Web App），再把下方
- *  Store 的 adapter 換掉即可，畫面程式不用改。
- *  資料表：products / batches / removals / settings
+ *  兩種模式：
+ *   - 本機模式：資料只存在這台裝置的 localStorage
+ *   - 雲端模式：資料存在 Google 試算表（apps-script.gs），本機保留一份快取，
+ *     所有變更先寫入本機並放進「待上傳佇列」，背景上傳；離線時照常可用，
+ *     恢復連線後自動補傳。電腦、PDA 填同一個雲端網址與分店名稱即可連動。
+ *  變更一律以「操作」(op) 表示：
+ *   {t:'put', table, rec} / {t:'del', table, id} / {t:'rebarcode', from, to}
+ *   {t:'replaceStore', batches, removals}
+ *  資料表：products（各店共用）/ batches / removals（各店分開）
  * ===================================================================== */
-const LocalAdapter = {
-  prefix: 'petExpiry.v1.',
-  async read(table) {
-    try { return JSON.parse(localStorage.getItem(this.prefix + table)); } catch { return null; }
-  },
-  async write(table, data) {
-    localStorage.setItem(this.prefix + table, JSON.stringify(data));
+const LS = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { localStorage.setItem(k, JSON.stringify(v)); },
+  del(k) { localStorage.removeItem(k); },
+};
+const KEY = { settings: 'petExpiry.v1.settings', local: 'petExpiry.v1.', cloud: 'petExpiry.cloud.' };
+const TABLES = ['products', 'batches', 'removals'];
+
+/** 雲端轉接：呼叫 Google Apps Script 網頁應用程式 */
+const RemoteAdapter = {
+  async call(action, payload = {}, conf = null) {
+    const s = conf || Store.getSettings();
+    if (!s.syncUrl) throw new Error('尚未設定雲端網址');
+    const ctrl = new AbortController();
+    const tm = setTimeout(() => ctrl.abort(), 30000);
+    let res;
+    try {
+      res = await fetch(s.syncUrl, {
+        method: 'POST', redirect: 'follow', signal: ctrl.signal,
+        body: JSON.stringify({ action, token: s.syncToken || '', store: s.storeName || '', ...payload }),
+      });
+    } catch (e) {
+      throw new Error(e.name === 'AbortError' ? '連線逾時' : '無法連線到雲端（請檢查網路或網址）');
+    } finally { clearTimeout(tm); }
+    let j;
+    try { j = await res.json(); } catch { throw new Error('雲端回應格式錯誤，請確認貼的是「網頁應用程式」網址'); }
+    if (!j.ok) throw new Error(j.error || '雲端發生錯誤');
+    return j;
   },
 };
 
 const Store = (() => {
-  const adapter = LocalAdapter;
-  const db = { products: [], batches: [], removals: [], settings: {} };
-  const persist = (...tables) => Promise.all(tables.map(t => adapter.write(t, db[t])));
+  let settings = LS.get(KEY.settings) || {};
+  let db = { products: [], batches: [], removals: [] };
+  let outbox = [];
+  let rev = 0;
+  let stores = [];
+  const status = { mode: 'local', state: 'idle', pending: 0, error: '', lastSync: 0 };
+  const listeners = { change: [], status: [] };
   const fail = msg => { throw new Error(msg); };
-  const cleanProduct = p => ({
-    vendor: str(p.vendor), name: str(p.name), itemNo: str(p.itemNo), barcode: str(p.barcode),
-  });
+  const cloud = () => !!(settings.cloudOn && settings.syncUrl && settings.storeName);
+  const prefix = () => cloud() ? KEY.cloud : KEY.local;
+  const cleanProduct = p => ({ vendor: str(p.vendor), name: str(p.name), itemNo: str(p.itemNo), barcode: str(p.barcode) });
+  const curStore = () => cloud() ? settings.storeName : '';
+
+  const norm = {
+    products: p => ({ id: p.id, vendor: str(p.vendor), name: str(p.name), itemNo: str(p.itemNo), barcode: str(p.barcode), createdAt: str(p.createdAt) || today() }),
+    batches: b => ({ id: b.id, store: str(b.store), barcode: str(b.barcode), qty: Number(b.qty) || 0, expiry: parseDate(b.expiry) || str(b.expiry), createdAt: parseDate(b.createdAt) || today() }),
+    removals: r => ({
+      id: r.id, store: str(r.store), barcode: str(r.barcode), vendor: str(r.vendor), name: str(r.name), itemNo: str(r.itemNo),
+      qty: Number(r.qty) || 0, expiry: parseDate(r.expiry) || str(r.expiry), date: parseDate(r.date) || str(r.date),
+      reason: str(r.reason), reasonDetail: str(r.reasonDetail), note: str(r.note), createdAt: str(r.createdAt),
+    }),
+  };
+
+  function loadCache() {
+    TABLES.forEach(t => { db[t] = LS.get(prefix() + t) || []; });
+    outbox = cloud() ? LS.get(KEY.cloud + 'outbox') || [] : [];
+    rev = cloud() ? LS.get(KEY.cloud + 'rev') || 0 : 0;
+    stores = cloud() ? LS.get(KEY.cloud + 'stores') || [] : [];
+  }
+  function saveCache() {
+    TABLES.forEach(t => LS.set(prefix() + t, db[t]));
+    if (cloud()) { LS.set(KEY.cloud + 'outbox', outbox); LS.set(KEY.cloud + 'rev', rev); LS.set(KEY.cloud + 'stores', stores); }
+  }
+  function applyOp(op) {
+    if (op.t === 'put') {
+      const t = op.table, rec = { ...op.rec };
+      if (t === 'products') db.products = db.products.filter(p => !(p.barcode === rec.barcode && p.id !== rec.id));
+      const i = db[t].findIndex(x => x.id === rec.id);
+      if (i >= 0) db[t][i] = rec; else db[t].push(rec);
+    } else if (op.t === 'del') {
+      db[op.table] = db[op.table].filter(x => x.id !== op.id);
+    } else if (op.t === 'rebarcode') {
+      db.batches.forEach(b => { if (b.barcode === op.from) b.barcode = op.to; });
+    } else if (op.t === 'replaceStore') {
+      db.batches = op.batches.map(b => ({ ...b }));
+      db.removals = op.removals.map(r => ({ ...r }));
+    }
+  }
+  function emit(type) { listeners[type].forEach(f => { try { f({ ...status }); } catch (e) { console.error(e); } }); }
+  function setStatus(patch = {}) {
+    Object.assign(status, patch, { mode: cloud() ? 'cloud' : 'local', pending: outbox.length });
+    emit('status');
+  }
+  async function commit(ops) {
+    ops.forEach(applyOp);
+    if (cloud()) outbox.push(...ops);
+    saveCache();
+    setStatus();
+    if (cloud()) scheduleSync();
+  }
+
+  /* ---- 同步 ---- */
+  let syncTimer = null, syncing = null, again = false;
+  function scheduleSync(delay = 300) { clearTimeout(syncTimer); syncTimer = setTimeout(() => sync(), delay); }
+  function sync({ full = false } = {}) {
+    if (!cloud()) return Promise.resolve();
+    if (syncing) { again = true; return syncing; }
+    syncing = (async () => {
+      try {
+        setStatus({ state: 'syncing', error: '' });
+        while (outbox.length) {
+          const part = outbox.slice(0, 300);
+          await RemoteAdapter.call('apply', { ops: part });
+          outbox = outbox.slice(part.length);
+          saveCache();
+          setStatus();
+        }
+        const r = await RemoteAdapter.call('pull', { rev: full ? 0 : rev });
+        if (!r.same) {
+          const before = JSON.stringify(db);
+          db = { products: r.products.map(norm.products), batches: r.batches.map(norm.batches), removals: r.removals.map(norm.removals) };
+          outbox.forEach(applyOp); // 拉資料期間新增、尚未上傳的變更
+          rev = r.rev;
+          stores = r.stores || stores;
+          saveCache();
+          if (JSON.stringify(db) !== before) emit('change');
+        }
+        setStatus({ state: 'ok', lastSync: Date.now() });
+      } catch (e) {
+        setStatus({ state: 'error', error: e.message });
+      } finally {
+        syncing = null;
+        if (again) { again = false; scheduleSync(100); }
+      }
+    })();
+    return syncing;
+  }
 
   return {
-    async init() {
-      for (const t of Object.keys(db)) {
-        const v = await adapter.read(t);
-        if (v) db[t] = v;
-      }
-    },
+    init() { loadCache(); setStatus({ state: cloud() ? 'syncing' : 'idle' }); if (cloud()) sync({ full: true }); },
+    on(type, fn) { listeners[type].push(fn); },
+    getStatus: () => ({ ...status }),
+    isCloud: cloud,
+    sync,
+    knownStores: () => stores.slice(),
 
     /* ---- 設定 ---- */
-    getSettings: () => ({ ...db.settings }),
-    async saveSettings(patch) { Object.assign(db.settings, patch); await persist('settings'); },
+    getSettings: () => ({ ...settings }),
+    async saveSettings(patch) { Object.assign(settings, patch); LS.set(KEY.settings, settings); },
+
+    /** 測試連線（不改設定），回傳分店清單等資訊 */
+    async testCloud(conf) { return RemoteAdapter.call('ping', {}, conf); },
+
+    /** 啟用雲端 / 切換分店。回傳本機模式原有資料筆數（供詢問是否上傳） */
+    async connectCloud({ syncUrl, syncToken, storeName }) {
+      const prevStore = LS.get(KEY.cloud + 'store');
+      if (cloud() && outbox.length) {
+        await sync();
+        if (outbox.length && !confirm(`還有 ${outbox.length} 筆變更沒上傳到雲端（目前連不上）。\n繼續切換會捨棄這些變更，確定嗎？`)) fail('已取消');
+      }
+      settings = { ...settings, syncUrl, syncToken, storeName, cloudOn: true };
+      LS.set(KEY.settings, settings);
+      if (prevStore !== storeName || LS.get(KEY.cloud + 'url') !== syncUrl) {
+        TABLES.forEach(t => LS.del(KEY.cloud + t));
+        LS.del(KEY.cloud + 'outbox'); LS.del(KEY.cloud + 'rev');
+        LS.set(KEY.cloud + 'store', storeName);
+        LS.set(KEY.cloud + 'url', syncUrl);
+      }
+      loadCache();
+      await sync({ full: true });
+      if (status.state === 'error') fail(status.error);
+      const local = Object.fromEntries(TABLES.map(t => [t, (LS.get(KEY.local + t) || []).length]));
+      return local;
+    },
+    /** 把本機模式的資料上傳到目前分店（合併，不覆蓋） */
+    async uploadLocalData() {
+      const L = Object.fromEntries(TABLES.map(t => [t, LS.get(KEY.local + t) || []]));
+      const ops = [
+        ...L.products.map(p => ({ t: 'put', table: 'products', rec: norm.products(p) })),
+        ...L.batches.map(b => ({ t: 'put', table: 'batches', rec: { ...norm.batches(b), store: curStore() } })),
+        ...L.removals.map(r => ({ t: 'put', table: 'removals', rec: { ...norm.removals(r), store: curStore() } })),
+      ];
+      await commit(ops);
+      settings.localUploaded = true;
+      LS.set(KEY.settings, settings);
+      await sync();
+      return ops.length;
+    },
+    async disableCloud() {
+      if (outbox.length) await sync();
+      if (outbox.length && !confirm(`還有 ${outbox.length} 筆變更沒上傳到雲端，停用後會留在這台裝置等下次啟用再傳。確定停用？`)) fail('已取消');
+      settings = { ...settings, cloudOn: false };
+      LS.set(KEY.settings, settings);
+      loadCache();
+      setStatus({ state: 'idle', error: '' });
+    },
 
     /* ---- 商品主檔 ---- */
     listProducts: () => db.products.slice(),
@@ -301,35 +471,44 @@ const Store = (() => {
       if (!p.name) fail('請輸入商品名');
       if (this.findProductByBarcode(p.barcode)) fail(`條碼 ${p.barcode} 已經存在，不可重複`);
       const rec = { id: uid(), ...p, createdAt: today() };
-      db.products.push(rec);
-      await persist('products');
+      await commit([{ t: 'put', table: 'products', rec }]);
       return rec;
     },
     async updateProduct(id, input) {
-      const rec = this.getProduct(id) || fail('找不到這個商品');
+      const old = this.getProduct(id) || fail('找不到這個商品');
       const p = cleanProduct(input);
       if (!p.barcode) fail('請輸入商品條碼');
       if (!p.name) fail('請輸入商品名');
       const dup = this.findProductByBarcode(p.barcode);
       if (dup && dup.id !== id) fail(`條碼 ${p.barcode} 已被「${dup.name}」使用`);
-      if (rec.barcode !== p.barcode) db.batches.forEach(b => { if (b.barcode === rec.barcode) b.barcode = p.barcode; });
-      Object.assign(rec, p);
-      await persist('products', 'batches');
+      const rec = { ...old, ...p };
+      const ops = [{ t: 'put', table: 'products', rec }];
+      if (old.barcode !== p.barcode) ops.push({ t: 'rebarcode', from: old.barcode, to: p.barcode });
+      await commit(ops);
       return rec;
     },
     async deleteProduct(id) {
       const rec = this.getProduct(id) || fail('找不到這個商品');
-      db.products = db.products.filter(p => p.id !== id);
-      db.batches = db.batches.filter(b => b.barcode !== rec.barcode);
-      await persist('products', 'batches');
+      if (cloud()) {
+        await sync();
+        if (outbox.length) fail('目前連不上雲端，刪除商品需要連線，請稍後再試');
+        await RemoteAdapter.call('deleteProduct', { id, barcode: rec.barcode });
+        db.products = db.products.filter(p => p.id !== id && p.barcode !== rec.barcode);
+        db.batches = db.batches.filter(b => b.barcode !== rec.barcode);
+        saveCache();
+        sync();
+        return;
+      }
+      await commit([{ t: 'del', table: 'products', id }, ...this.batchesOf(rec.barcode).map(b => ({ t: 'del', table: 'batches', id: b.id }))]);
     },
     /** 批次匯入主檔：條碼已存在就更新，不存在就新增 */
     async upsertProducts(rows) {
       const r = { added: 0, updated: 0, same: 0, skipped: [], dupInFile: [] };
       const seen = new Set();
+      const ops = [];
       rows.forEach((row, i) => {
         const p = cleanProduct(row);
-        const line = i + 2; // Excel 列號（第 1 列是標題）
+        const line = i + 2;
         if (!p.barcode && !p.name && !p.vendor && !p.itemNo) return;
         if (!p.barcode || !p.name) { r.skipped.push(`第 ${line} 列（缺${!p.barcode ? '條碼' : '商品名'}）`); return; }
         if (seen.has(p.barcode)) { r.dupInFile.push(`第 ${line} 列（${p.barcode}）`); return; }
@@ -337,13 +516,13 @@ const Store = (() => {
         const ex = this.findProductByBarcode(p.barcode);
         if (ex) {
           if (ex.vendor === p.vendor && ex.name === p.name && ex.itemNo === p.itemNo) r.same++;
-          else { Object.assign(ex, p); r.updated++; }
+          else { ops.push({ t: 'put', table: 'products', rec: { ...ex, ...p } }); r.updated++; }
         } else {
-          db.products.push({ id: uid(), ...p, createdAt: today() });
+          ops.push({ t: 'put', table: 'products', rec: { id: uid(), ...p, createdAt: today() } });
           r.added++;
         }
       });
-      await persist('products');
+      if (ops.length) await commit(ops);
       return r;
     },
 
@@ -356,30 +535,25 @@ const Store = (() => {
       qty = Number(qty);
       if (!Number.isInteger(qty) || qty <= 0) fail('數量必須是大於 0 的整數');
       const exp = parseDate(expiry) || fail('效期格式不正確');
-      const rec = { id: uid(), barcode: String(barcode).trim(), qty, expiry: exp, createdAt: today() };
-      db.batches.push(rec);
-      await persist('batches');
+      const rec = { id: uid(), store: curStore(), barcode: String(barcode).trim(), qty, expiry: exp, createdAt: today() };
+      await commit([{ t: 'put', table: 'batches', rec }]);
       return rec;
     },
     async updateBatch(id, { qty, expiry }) {
-      const rec = this.getBatch(id) || fail('找不到這個批次');
+      const old = this.getBatch(id) || fail('找不到這個批次');
       qty = Number(qty);
       if (!Number.isInteger(qty) || qty <= 0) fail('數量必須是大於 0 的整數');
-      rec.expiry = parseDate(expiry) || fail('效期格式不正確');
-      rec.qty = qty;
-      await persist('batches');
+      const rec = { ...old, qty, expiry: parseDate(expiry) || fail('效期格式不正確') };
+      await commit([{ t: 'put', table: 'batches', rec }]);
       return rec;
     },
-    async deleteBatch(id) {
-      db.batches = db.batches.filter(b => b.id !== id);
-      await persist('batches');
-    },
+    async deleteBatch(id) { await commit([{ t: 'del', table: 'batches', id }]); },
 
     /* ---- 下架 ---- */
     listRemovals: () => db.removals.slice(),
     /** 下架（可部分下架）：寫入下架紀錄並扣掉批次數量，數量歸零就移除批次 */
     async removeBatch(batchId, { qty, reason, reasonDetail, note, date }) {
-      const b = this.getBatch(batchId) || fail('找不到這個批次');
+      const b = this.getBatch(batchId) || fail('找不到這個批次（可能已被其他裝置處理）');
       qty = Number(qty);
       if (!Number.isInteger(qty) || qty <= 0) fail('下架數量必須是大於 0 的整數');
       if (qty > b.qty) fail(`下架數量不可超過現有數量 ${b.qty}`);
@@ -387,32 +561,40 @@ const Store = (() => {
       if (reason === '特殊原因' && !str(reasonDetail)) fail('請填寫特殊原因');
       const p = this.findProductByBarcode(b.barcode) || {};
       const rec = {
-        id: uid(), barcode: b.barcode, vendor: p.vendor || '', name: p.name || '', itemNo: p.itemNo || '',
+        id: uid(), store: curStore(), barcode: b.barcode, vendor: p.vendor || '', name: p.name || '', itemNo: p.itemNo || '',
         qty, expiry: b.expiry, date: parseDate(date) || today(),
         reason, reasonDetail: reason === '特殊原因' ? str(reasonDetail) : '', note: str(note), createdAt: today(),
       };
-      db.removals.push(rec);
-      b.qty -= qty;
-      if (b.qty <= 0) db.batches = db.batches.filter(x => x.id !== b.id);
-      await persist('removals', 'batches');
+      const left = b.qty - qty;
+      await commit([
+        { t: 'put', table: 'removals', rec },
+        left > 0 ? { t: 'put', table: 'batches', rec: { ...b, qty: left } } : { t: 'del', table: 'batches', id: b.id },
+      ]);
       return rec;
     },
-    async deleteRemoval(id) {
-      db.removals = db.removals.filter(r => r.id !== id);
-      await persist('removals');
-    },
+    async deleteRemoval(id) { await commit([{ t: 'del', table: 'removals', id }]); },
 
     /* ---- 備份 / 還原 ---- */
     exportAll: () => JSON.parse(JSON.stringify(db)),
+    /** 本機模式：全部取代；雲端模式：商品主檔合併、本店批次與下架紀錄取代 */
     async replaceAll({ products, batches, removals }) {
-      db.products = products.map(p => ({ id: uid(), createdAt: today(), ...p }));
-      db.batches = batches.map(b => ({ id: uid(), ...b }));
-      db.removals = removals.map(r => ({ id: uid(), ...r }));
-      await persist('products', 'batches', 'removals');
+      const B = batches.map(b => ({ id: uid(), store: curStore(), ...b }));
+      const R = removals.map(r => ({ id: uid(), store: curStore(), ...r }));
+      if (cloud()) {
+        await commit([
+          ...products.map(p => ({ t: 'put', table: 'products', rec: { id: uid(), createdAt: today(), ...p } })),
+          { t: 'replaceStore', batches: B, removals: R },
+        ]);
+      } else {
+        db.products = products.map(p => ({ id: uid(), createdAt: today(), ...p }));
+        db.batches = B; db.removals = R;
+        saveCache();
+      }
     },
     async clearAll() {
+      if (cloud()) { await commit([{ t: 'replaceStore', batches: [], removals: [] }]); return; }
       db.products = []; db.batches = []; db.removals = [];
-      await persist('products', 'batches', 'removals');
+      saveCache();
     },
   };
 })();
@@ -553,6 +735,7 @@ function render() {
   PAGES[route].render();
 }
 window.addEventListener('hashchange', () => {
+  readConnectLink();
   const pendingFocus = scanState && scanState.focus; // 剛掃到條碼時，焦點交給表單
   render();
   if (['home', 'scan'].includes(route) && !pendingFocus) focusScan();
@@ -570,18 +753,20 @@ function renderHome() {
   const s = Store.getSettings();
 
   let backupMsg, warn = true;
-  if (!s.lastBackup) backupMsg = '⚠️ 尚未備份過！';
+  if (!s.lastBackup) { backupMsg = '⚠️ 尚未備份過！'; warn = !Store.isCloud(); }
   else {
     const d = Math.floor((Date.now() - new Date(s.lastBackup).getTime()) / 864e5);
     const when = new Date(s.lastBackup);
     backupMsg = `上次備份：<b>${ymd(when)} ${pad(when.getHours())}:${pad(when.getMinutes())}</b>（${d === 0 ? '今天' : d + ' 天前'}）`;
-    warn = d >= 7;
+    warn = d >= 7 && !Store.isCloud();
     if (warn) backupMsg = '⚠️ ' + backupMsg + '，已超過一週';
   }
 
   $('#app').innerHTML = `
     <div class="notice ${warn ? 'warn' : ''}">
-      <div class="grow">💾 資料只存在<b>這台電腦的瀏覽器</b>裡（清除瀏覽器資料或換電腦就會不見），建議<b>每週匯出備份</b>。<br>${backupMsg}</div>
+      <div class="grow">${Store.isCloud()
+        ? `☁️ 已連線雲端同步（分店：<b>${esc(s.storeName)}</b>），電腦與 PDA 的資料會自動連動。仍建議定期匯出備份。`
+        : '💾 資料只存在<b>這台電腦的瀏覽器</b>裡（清除瀏覽器資料或換電腦就會不見），建議<b>每週匯出備份</b>。可到⚙️設定開啟雲端同步。'}<br>${backupMsg}</div>
       <button class="btn primary" data-act="export-all">立即匯出備份</button>
     </div>
     <div class="stats">
@@ -847,6 +1032,7 @@ function openProductModal(id) {
   openModal(`<h3>${id ? '✏️ 編輯商品' : '＋ 新增商品'}</h3>
     <form id="prodForm" autocomplete="off">${productFields(p)}
     ${id ? '<p class="muted" style="font-size:13px;margin-top:0">※ 修改條碼時，此商品的效期批次會一起改到新條碼。</p>' : ''}
+    ${Store.isCloud() ? '<p class="muted" style="font-size:13px;margin-top:0">※ 雲端模式下商品主檔各分店共用，修改會套用到所有分店。</p>' : ''}
     <div class="acts"><button type="button" class="btn ghost" data-close>取消</button><button class="btn primary">儲存</button></div></form>`);
   const f = $('#prodForm');
   f.addEventListener('submit', async e => {
@@ -895,7 +1081,7 @@ function renderData() {
         <p>商品主檔、效期批次、下架紀錄分成不同工作表。建議每週備份一次。<br>上次備份：${s.lastBackup ? new Date(s.lastBackup).toLocaleString('zh-TW') : '尚未備份'}</p>
         <div class="acts" style="justify-content:flex-start"><button class="btn primary" data-act="export-all">匯出備份檔</button></div></div>
       <div class="card"><h3>♻️ 從備份檔還原</h3>
-        <p>選擇之前匯出的備份檔。<b class="red">目前這台電腦上的商品、批次、下架紀錄會被備份檔內容完全取代。</b></p>
+        <p>選擇之前匯出的備份檔。<b class="red">${Store.isCloud() ? '本店（' + esc(s.storeName) + '）雲端上的效期批次與下架紀錄會被備份檔取代；商品主檔則合併更新。' : '目前這台電腦上的商品、批次、下架紀錄會被備份檔內容完全取代。'}</b></p>
         <div class="acts" style="justify-content:flex-start"><button class="btn danger" data-act="pick-restore">選擇備份檔還原</button></div></div>
     </div>`;
 }
@@ -1024,7 +1210,7 @@ async function restoreBackup(file) {
       x.createdAt = x.date;
       removals.push(x);
     }
-    const ok = confirm(`備份檔內容：\n商品主檔 ${products.length} 項\n效期批次 ${batches.length} 批\n下架紀錄 ${removals.length} 筆${bad ? `\n（有 ${bad} 列資料不完整，會略過）` : ''}\n\n⚠️ 目前這台電腦上的資料會被完全取代，確定要還原嗎？`);
+    const ok = confirm(`備份檔內容：\n商品主檔 ${products.length} 項\n效期批次 ${batches.length} 批\n下架紀錄 ${removals.length} 筆${bad ? `\n（有 ${bad} 列資料不完整，會略過）` : ''}\n\n⚠️ ${Store.isCloud() ? `本店「${Store.getSettings().storeName}」雲端上的批次與下架紀錄會被取代（商品主檔合併）` : '目前這台電腦上的資料會被完全取代'}，確定要還原嗎？`);
     if (!ok) return;
     if (!confirm('再確認一次：真的要用備份檔覆蓋目前所有資料嗎？')) return;
     await Store.replaceAll({ products, batches, removals });
@@ -1041,24 +1227,115 @@ $('#fileProducts').addEventListener('change', e => { const f = e.target.files[0]
 $('#fileRestore').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); });
 
 /* ---------- 設定 ---------- */
+let connectPrefill = null; // 從「裝置連線連結」帶入的設定
+
+function makeConnectLink() {
+  const s = Store.getSettings();
+  const data = btoa(unescape(encodeURIComponent(JSON.stringify({ u: s.syncUrl, k: s.syncToken, s: s.storeName }))));
+  return `${location.origin}${location.pathname}#connect=${encodeURIComponent(data)}`;
+}
+function readConnectLink() {
+  if (!location.hash.startsWith('#connect=')) return false;
+  try {
+    const o = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(location.hash.slice(9))))));
+    connectPrefill = { syncUrl: o.u || '', syncToken: o.k || '', storeName: o.s || '' };
+  } catch { alert('連線連結格式不正確'); }
+  history.replaceState(null, '', location.pathname + '#settings');
+  return true;
+}
+
 function renderSettings() {
   const s = Store.getSettings();
+  const cloud = Store.isCloud();
+  const st = Store.getStatus();
+  const pre = connectPrefill || {};
+  const stores = Store.knownStores();
+  const statusLine = !cloud ? '目前為 <b>本機模式</b>（資料只存在這台裝置）'
+    : st.state === 'error' ? `<span class="cloud-err">⚠️ 連不上雲端：${esc(st.error)}</span>${st.pending ? `（${st.pending} 筆變更等待上傳）` : ''}`
+    : `<span class="cloud-ok">☁️ 雲端同步中</span>｜分店：<b>${esc(s.storeName)}</b>${st.lastSync ? `｜最後同步 ${new Date(st.lastSync).toLocaleTimeString('zh-TW')}` : ''}${st.pending ? `｜${st.pending} 筆待上傳` : ''}`;
+
   $('#app').innerHTML = `<h2>⚙️ 設定</h2>
     <div class="card"><h3>分店名稱</h3>
       <form id="setForm" class="toolbar" style="margin:0" autocomplete="off">
-        <div class="field" style="flex:1;min-width:220px"><input name="storeName" value="${esc(s.storeName)}" placeholder="例如：台中文心店" maxlength="40"></div>
+        <div class="field" style="flex:1;min-width:220px"><input name="storeName" list="storeList" value="${esc(s.storeName)}" placeholder="例如：台中文心店" maxlength="40"></div>
+        <datalist id="storeList">${stores.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
         <button class="btn primary">儲存</button></form>
-      <p class="muted" style="font-size:14px;margin-bottom:0">分店名稱只存在這台電腦，會顯示在頁首與匯出檔名。</p></div>
-    <div class="card"><h3>本機資料</h3>
+      <p class="muted" style="font-size:14px;margin-bottom:0">${cloud
+        ? '雲端模式下，<b>同一家店的電腦和 PDA 要填一模一樣的分店名稱</b>才會看到同一份資料。改名稱等於切換到另一家分店的資料。'
+        : '分店名稱會顯示在頁首與匯出檔名。'}</p></div>
+
+    <div class="card" id="cloudCard"><h3>☁️ 雲端同步（Google 試算表）</h3>
+      <p style="margin-top:0">${statusLine}</p>
+      ${cloud ? `
+        <p class="muted" style="font-size:14px">電腦與 PDA 都連到同一份 Google 試算表：一台新增或下架，其他裝置約 30 秒內自動更新（也可按「立即同步」）。離線時照常可用，恢復網路後自動補傳。商品主檔各分店共用；效期批次與下架紀錄依分店分開。</p>
+        <div class="acts" style="justify-content:flex-start">
+          <button class="btn primary" data-act="sync-now">🔄 立即同步</button>
+          <button class="btn ghost" data-act="copy-link">📋 複製其他裝置的連線連結</button>
+          <button class="btn ghost dt" data-act="cloud-off">停用雲端同步</button></div>
+        <div class="field" id="linkBox" hidden style="margin-top:10px"><label>把這個連結傳到 PDA（例如用 LINE）並用 PDA 打開，就會自動帶入雲端設定：</label><input readonly id="linkInput" class="mono"></div>`
+      : `
+        ${pre.syncUrl ? '<p class="notice warn" style="margin:0 0 10px">已從連線連結帶入雲端設定，請確認<b>分店名稱</b>後按「連線並啟用」。</p>' : ''}
+        <form id="cloudForm" autocomplete="off">
+          <div class="field"><label>雲端網址（Apps Script 網頁應用程式網址）</label><input name="syncUrl" class="mono" value="${esc(pre.syncUrl || s.syncUrl)}" placeholder="https://script.google.com/macros/s/…/exec"></div>
+          <div class="grid2">
+            <div class="field"><label>雲端密碼</label><input name="syncToken" value="${esc(pre.syncToken || s.syncToken)}" placeholder="Apps Script 裡設定的 TOKEN"></div>
+            <div class="field"><label>分店名稱</label><input name="storeName" list="storeList" value="${esc(pre.storeName || s.storeName)}" placeholder="例如：台中文心店"></div>
+          </div>
+          <div class="acts" style="justify-content:flex-start"><button class="btn primary" id="cloudBtn">連線並啟用</button></div>
+        </form>
+        <p class="muted" style="font-size:13px;margin-bottom:0">第一次設定（只需老闆做一次）：請看 <a href="https://github.com/a74510662-prog/pet-expiry-manager/blob/main/雲端設定步驟.md" target="_blank" rel="noopener">雲端設定步驟</a>。</p>`}
+    </div>
+
+    <div class="card"><h3>資料</h3>
       <p>商品主檔 <b>${Store.listProducts().length}</b> 項｜效期批次 <b>${Store.listBatches().length}</b> 批｜下架紀錄 <b>${Store.listRemovals().length}</b> 筆</p>
       <p class="muted" style="font-size:14px">狀態規則：剩 181 天以上為正常；91～180 天為🟡觀察名單；90 天內（含已過期）為🔴待處理；手動下架後移入⚫已下架。</p>
-      <button class="btn ghost dt" data-act="clear-all">清除本機全部資料</button></div>`;
+      <button class="btn ghost dt" data-act="clear-all">${cloud ? '清除本店雲端批次與下架紀錄' : '清除本機全部資料'}</button></div>`;
+
   const f = $('#setForm');
   f.addEventListener('submit', async e => {
     e.preventDefault();
-    await Store.saveSettings({ storeName: f.storeName.value.trim() });
-    toast('已儲存分店名稱');
+    const name = f.storeName.value.trim();
+    if (name === (s.storeName || '')) return;
+    if (cloud) {
+      if (!name) { alert('雲端模式下分店名稱不可空白'); return; }
+      if (!confirm(`要切換到分店「${name}」嗎？\n畫面會改成顯示該分店在雲端的效期批次與下架紀錄。`)) return;
+      try { await Store.connectCloud({ ...s, storeName: name }); toast(`已切換到「${name}」`); }
+      catch (err) { alert('切換失敗：' + err.message); }
+    } else {
+      await Store.saveSettings({ storeName: name });
+      toast('已儲存分店名稱');
+    }
     render();
+  });
+
+  const cf = $('#cloudForm');
+  if (cf) cf.addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = { syncUrl: cf.syncUrl.value.trim(), syncToken: cf.syncToken.value.trim(), storeName: cf.storeName.value.trim() };
+    if (!/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/.test(d.syncUrl)) { alert('請貼上 https:// 開頭的雲端網址'); return; }
+    if (!d.storeName) { alert('請填寫分店名稱'); cf.storeName.focus(); return; }
+    const btn = $('#cloudBtn');
+    btn.disabled = true; btn.textContent = '連線中…';
+    try {
+      const info = await Store.testCloud(d);
+      if (info.stores.length && !info.stores.includes(d.storeName) &&
+          !confirm(`雲端上目前的分店有：${info.stores.join('、')}\n\n「${d.storeName}」是新的分店名稱，確定使用嗎？\n（同一家店的每台裝置名稱要完全一樣）`)) return;
+      const local = await Store.connectCloud(d);
+      connectPrefill = null;
+      const has = local.products + local.batches + local.removals;
+      if (has && !Store.getSettings().localUploaded) {
+        if (confirm(`這台裝置在本機模式有資料：\n商品 ${local.products} 項、批次 ${local.batches} 批、下架紀錄 ${local.removals} 筆\n\n要上傳併入雲端分店「${d.storeName}」嗎？\n（同條碼的商品會以這台的資料更新；按「取消」則不上傳）`)) {
+          const n = await Store.uploadLocalData();
+          toast(`已上傳 ${n} 筆本機資料`);
+        } else await Store.saveSettings({ localUploaded: true });
+      }
+      toast('☁️ 已啟用雲端同步');
+      render();
+    } catch (err) {
+      alert('連線失敗：' + err.message);
+    } finally {
+      if (btn.isConnected) { btn.disabled = false; btn.textContent = '連線並啟用'; }
+    }
   });
 }
 
@@ -1079,7 +1356,7 @@ const ACTIONS = {
   async 'del-product'(el) {
     const p = Store.getProduct(el.dataset.id); if (!p) return;
     const bs = Store.batchesOf(p.barcode);
-    if (!confirm(`確定要刪除商品「${p.name}」嗎？${bs.length ? `\n\n⚠️ 這個商品還有 ${bs.length} 筆效期批次（共 ${sumQty(bs)} 件），會一起刪除！` : ''}\n（已下架紀錄會保留）`)) return;
+    if (!confirm(`確定要刪除商品「${p.name}」嗎？${bs.length ? `\n\n⚠️ 這個商品還有 ${bs.length} 筆效期批次（共 ${sumQty(bs)} 件），會一起刪除！` : ''}\n（已下架紀錄會保留）${Store.isCloud() ? '\n\n※ 商品主檔各分店共用，刪除後所有分店都看不到這個商品' : ''}`)) return;
     await Store.deleteProduct(p.id); toast('已刪除商品'); render();
   },
   async 'del-removal'(el) {
@@ -1102,7 +1379,8 @@ const ACTIONS = {
     render();
   },
   async 'clear-all'() {
-    if (!confirm('確定要清除這台電腦上的全部商品、批次與下架紀錄嗎？\n建議先匯出備份！')) return;
+    const c = Store.isCloud();
+    if (!confirm(c ? `確定要清除本店「${Store.getSettings().storeName}」雲端上的全部效期批次與下架紀錄嗎？\n（商品主檔各店共用，不會清除）\n建議先匯出備份！` : '確定要清除這台電腦上的全部商品、批次與下架紀錄嗎？\n建議先匯出備份！')) return;
     if (!confirm('再確認一次：資料清除後無法復原，確定清除？')) return;
     await Store.clearAll(); toast('已清除全部資料'); render();
   },
@@ -1130,10 +1408,73 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- 啟動 ---------- */
-Store.init().then(() => {
-  render();
-  if (['home', 'scan'].includes(route)) focusScan();
+/* ---------- 雲端同步狀態 ---------- */
+function updateBadge(st) {
+  const el = $('#syncBadge');
+  if (st.mode === 'local') { el.className = 'sync-badge'; el.textContent = '💻 本機模式'; el.title = '資料只存在這台裝置，點此設定雲端同步'; return; }
+  if (st.state === 'error') {
+    el.className = 'sync-badge err';
+    el.textContent = `⚠️ 離線${st.pending ? `｜${st.pending} 筆待上傳` : ''}`;
+    el.title = st.error + '（點此重試）';
+  } else if (st.state === 'syncing' || st.pending) {
+    el.className = 'sync-badge busy';
+    el.textContent = st.pending ? `⏳ 上傳中 ${st.pending}` : '🔄 同步中';
+    el.title = '';
+  } else {
+    el.className = 'sync-badge cloud';
+    el.textContent = '☁️ 已同步';
+    el.title = st.lastSync ? '最後同步 ' + new Date(st.lastSync).toLocaleTimeString('zh-TW') + '（點此立即同步）' : '';
+  }
+}
+$('#syncBadge').addEventListener('click', () => {
+  if (!Store.isCloud()) { location.hash = 'settings'; return; }
+  Store.sync({ full: true });
 });
+Object.assign(ACTIONS, {
+  async 'sync-now'() { await Store.sync({ full: true }); const st = Store.getStatus(); toast(st.state === 'error' ? '同步失敗：' + st.error : '✔ 已同步', st.state === 'error' ? 'err' : 'ok'); render(); },
+  async 'copy-link'() {
+    const link = makeConnectLink();
+    $('#linkBox').hidden = false;
+    const inp = $('#linkInput'); inp.value = link; inp.select();
+    try { await navigator.clipboard.writeText(link); toast('已複製連線連結'); } catch { toast('請手動複製下方連結'); }
+  },
+  async 'cloud-off'() {
+    if (!confirm('確定停用雲端同步？\n這台裝置會改回本機模式（顯示原本的本機資料），雲端資料不會被刪除。')) return;
+    await Store.disableCloud(); toast('已改回本機模式'); render();
+  },
+});
+
+/** 其他裝置的變更同步進來時重畫；使用者正在輸入或開著視窗就先等一下 */
+let renderDeferred = false;
+function safeRender() {
+  const a = document.activeElement;
+  const typing = a && $('#app').contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+  if (modalOpen() || typing) { renderDeferred = true; return; }
+  renderDeferred = false;
+  render();
+}
+let lastStatusKey = '';
+Store.on('status', st => {
+  updateBadge(st);
+  const key = st.mode + st.state + st.error;
+  if (route === 'settings' && key !== lastStatusKey && st.state !== 'syncing') safeRender();
+  lastStatusKey = key;
+});
+Store.on('change', () => { safeRender(); });
+setInterval(() => {
+  if (renderDeferred) safeRender();
+}, 3000);
+setInterval(() => { if (Store.isCloud() && document.visibilityState === 'visible') Store.sync(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Store.isCloud()) Store.sync(); });
+window.addEventListener('online', () => { if (Store.isCloud()) Store.sync(); });
+
+/* ---------- 啟動 ---------- */
+readConnectLink();
+Store.init();
+updateBadge(Store.getStatus());
+render();
+if (['home', 'scan'].includes(route)) focusScan();
+
 </script>
 </body>
 </html>
