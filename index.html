@@ -931,8 +931,19 @@ function drawSearch() {
         <div class="pmeta"><span>廠商 <b>${vendorLink(p.vendor)}</b></span><span>品號 <b>${esc(p.itemNo) || '—'}</b></span><span>條碼 <b class="mono">${esc(p.barcode)}</b></span><span>共 <b>${bs.length}</b> 批、<b>${sumQty(bs)}</b> 件</span></div></div>
         <div class="acts"><button class="btn sm primary" data-act="add-batch-for" data-code="${esc(p.barcode)}">＋ 新增批次</button>
         <button class="btn sm ghost" data-act="edit-product" data-id="${p.id}">編輯商品</button></div></div>
-        ${batchTable(bs, { showProduct: false, actions: ['edit', 'delete', 'remove'], empty: '尚無效期批次' })}</div>`;
+        ${batchTable(bs, { showProduct: false, actions: ['edit', 'delete', 'remove'], empty: '尚無效期批次' })}
+        ${removalHistory(p.barcode)}</div>`;
     }).join('');
+}
+/** 商品查詢裡顯示這個商品的下架（退貨）紀錄，預設收合 */
+function removalHistory(barcode) {
+  const rs = Store.listRemovals().filter(r => r.barcode === barcode)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  if (!rs.length) return '<p class="muted" style="margin:8px 0 0">⚫ 沒有下架／退貨紀錄</p>';
+  return `<details class="rm-hist" style="margin-top:10px"><summary style="cursor:pointer;font-weight:bold">⚫ 下架／退貨紀錄（${rs.length} 筆、${sumQty(rs)} 件，最近一次 ${rs[0].date}）</summary>
+    <table class="tbl" style="margin-top:6px"><thead><tr><th>下架日期</th><th>數量</th><th>效期</th><th>原因</th><th>備註</th></tr></thead><tbody>
+    ${rs.map(r => `<tr><td data-label="下架日期" class="mono">${r.date}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td>
+      <td data-label="原因">${esc(reasonText(r))}</td><td data-label="備註">${esc(r.note)}</td></tr>`).join('')}</tbody></table></details>`;
 }
 
 /* ---------- 觀察名單 / 待處理 ---------- */
