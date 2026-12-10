@@ -12,7 +12,7 @@
   --grad1:linear-gradient(135deg,#fff176 0%,#ffd54f 45%,#ffb300 100%);
   --grad2:linear-gradient(90deg,#ffb300 0%,#ff9800 100%);
   --watch:#b98a00;--watchbg:#fff4cf;--pend:#c93a25;--pendbg:#fde4df;
-  --done:#444;--donebg:#e9e9e9;--ok:#2f7a47;--okbg:#e2f2e6;
+  --done:#444;--donebg:#e9e9e9;--wait:#b85c00;--waitbg:#ffeedd;--ok:#2f7a47;--okbg:#e2f2e6;
 }
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -58,7 +58,7 @@ h3{margin:0 0 10px;font-size:18px}
 .card.warnbox{background:#fff8e6;border-color:#f0d78a}
 
 /* 數量卡片 */
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:14px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px}
 .stat{display:block;text-decoration:none;color:inherit;border-radius:12px;padding:14px 16px;border:1px solid var(--line);background:#fff;transition:transform .1s}
 .stat:hover{transform:translateY(-2px)}
 .stat .lbl{font-weight:700}
@@ -68,6 +68,9 @@ h3{margin:0 0 10px;font-size:18px}
 .stat.watch{background:var(--watchbg);border-color:#f0d78a}.stat.watch .num{color:var(--watch)}
 .stat.pend{background:var(--pendbg);border-color:#f3b8ad}.stat.pend .num{color:var(--pend)}
 .stat.done{background:var(--donebg);border-color:#d0d0d0}.stat.done .num{color:var(--done)}
+.stat.wait{background:var(--waitbg);border-color:#f5c48f}.stat.wait .num{color:var(--wait)}
+.vgroup{margin-bottom:14px}.vgroup h3{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ck{width:20px;height:20px;margin:0;vertical-align:middle}
 
 .notice{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:#fff8dc;border:1px solid #ffe08a;margin-bottom:14px}
 .notice.warn{background:#ffe8cc;border-color:#ffb74d}
@@ -92,6 +95,7 @@ h3{margin:0 0 10px;font-size:18px}
 .badge.watch{background:var(--watchbg);color:var(--watch)}
 .badge.pend{background:var(--pendbg);color:var(--pend)}
 .badge.done{background:var(--donebg);color:var(--done)}
+.badge.wait{background:var(--waitbg);color:var(--wait)}
 
 /* 表格（窄螢幕自動變卡片） */
 .tbl{width:100%;border-collapse:collapse;font-size:15px}
@@ -228,12 +232,14 @@ window.addEventListener('error', function (e) {
  * ===================================================================== */
 const REASONS = ['即期', '破包', '滯銷', '發霉', '特殊原因'];
 const WATCH_MAX = 180;   // 91～180 天：觀察名單
-const PEND_MAX = 90;     // 90 天內（含已過期）：待處理
+const PEND_MAX = 90;     // 90 天內（含已過期）：該下架
+const RESULTS = ['退貨', '換貨', '報廢', '其他'];   // 廠商處理結果
 const STATUS = {
   ok:    { label: '正常',     cls: 'ok',    icon: '🟢' },
   watch: { label: '觀察名單', cls: 'watch', icon: '🟡' },
-  pend:  { label: '待處理',   cls: 'pend',  icon: '🔴' },
-  done:  { label: '已下架',   cls: 'done',  icon: '⚫' },
+  pend:  { label: '該下架',   cls: 'pend',  icon: '🔴' },
+  wait:  { label: '待廠商處理', cls: 'wait', icon: '🟠' },
+  done:  { label: '已處理',   cls: 'done',  icon: '⚫' },
 };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -349,6 +355,7 @@ const Store = (() => {
       id: r.id, store: str(r.store), barcode: str(r.barcode), vendor: str(r.vendor), name: str(r.name), itemNo: str(r.itemNo),
       qty: Number(r.qty) || 0, expiry: parseDate(r.expiry) || str(r.expiry), date: parseDate(r.date) || str(r.date),
       reason: str(r.reason), reasonDetail: str(r.reasonDetail), note: str(r.note), createdAt: str(r.createdAt),
+      handled: parseDate(r.handled) || str(r.handled), result: str(r.result), resultDetail: str(r.resultDetail), docNo: str(r.docNo), handler: str(r.handler),
     }),
   };
 
@@ -392,6 +399,7 @@ const Store = (() => {
 
   /* ---- 同步 ---- */
   let syncTimer = null, syncing = null, again = false;
+  let schemaOk = false; // 雲端 Apps Script 是否為支援「廠商處理」欄位的新版
   function scheduleSync(delay = 300) { clearTimeout(syncTimer); syncTimer = setTimeout(() => sync(), delay); }
   function sync({ full = false } = {}) {
     if (!cloud()) return Promise.resolve();
@@ -399,6 +407,11 @@ const Store = (() => {
     syncing = (async () => {
       try {
         setStatus({ state: 'syncing', error: '' });
+        if (!schemaOk) {
+          const pg = await RemoteAdapter.call('ping');
+          if (!(Number(pg.schema) >= 2)) throw new Error('雲端程式（Apps Script）是舊版，請貼上新版程式並重新部署（版本選「新版本」），否則廠商處理紀錄無法同步');
+          schemaOk = true;
+        }
         while (outbox.length) {
           const part = outbox.slice(0, 300);
           await RemoteAdapter.call('apply', { ops: part });
@@ -451,6 +464,7 @@ const Store = (() => {
       }
       settings = { ...settings, syncUrl, syncToken, storeName, cloudOn: true };
       LS.set(KEY.settings, settings);
+      schemaOk = false;
       if (prevStore !== storeName || LS.get(KEY.cloud + 'url') !== syncUrl) {
         TABLES.forEach(t => LS.del(KEY.cloud + t));
         LS.del(KEY.cloud + 'outbox'); LS.del(KEY.cloud + 'rev');
@@ -598,6 +612,23 @@ const Store = (() => {
       return rec;
     },
     async deleteRemoval(id) { await commit([{ t: 'del', table: 'removals', id }]); },
+    /** 廠商處理完成：一次可處理多筆下架紀錄 */
+    async handleRemovals(ids, { handled, result, resultDetail, docNo, handler }) {
+      if (!RESULTS.includes(result)) fail('請選擇處理結果');
+      if (result === '其他' && !str(resultDetail)) fail('請填寫其他原因');
+      const date = parseDate(handled) || today();
+      const ops = ids.map(id => db.removals.find(r => r.id === id)).filter(Boolean).map(r => ({ t: 'put', table: 'removals', rec: {
+        ...r, handled: date, result, resultDetail: result === '其他' ? str(resultDetail) : '', docNo: str(docNo), handler: str(handler),
+      } }));
+      if (!ops.length) fail('找不到要處理的紀錄（可能已被其他裝置處理）');
+      await commit(ops);
+      return ops.length;
+    },
+    /** 處理紀錄退回「待廠商處理」 */
+    async unhandleRemoval(id) {
+      const r = db.removals.find(x => x.id === id) || fail('找不到這筆紀錄');
+      await commit([{ t: 'put', table: 'removals', rec: { ...r, handled: '', result: '', resultDetail: '', docNo: '', handler: '' } }]);
+    },
     /** 廠商改名時，本店下架紀錄的廠商名稱一起更新 */
     async renameRemovalVendor(from, to) {
       const ops = db.removals.filter(r => r.vendor === from).map(r => ({ t: 'put', table: 'removals', rec: { ...r, vendor: to } }));
@@ -659,6 +690,7 @@ function batchTable(list, { actions = ['remove'], showProduct = true, empty = '�
 }
 const sumQty = list => list.reduce((s, x) => s + x.qty, 0);
 const reasonText = r => r.reason === '特殊原因' && r.reasonDetail ? `特殊原因：${r.reasonDetail}` : r.reason;
+const resultText = r => r.result === '其他' && r.resultDetail ? `其他：${r.resultDetail}` : r.result;
 
 function productFields(p = {}) {
   return `<div class="grid2">
@@ -728,7 +760,8 @@ let route = 'home';
 let scanState = null;      // { barcode, focus }
 let searchQ = '';
 let productQ = '';
-const removedFilter = { from: '', to: '', reason: '', q: '' };
+const removedFilter = { from: '', to: '', reason: '', result: '', q: '' };
+const isWaiting = r => !r.handled;
 
 const PAGES = {
   home:     { label: '🏠 首頁',      render: renderHome },
@@ -736,8 +769,9 @@ const PAGES = {
   search:   { label: '🔍 商品查詢',  render: renderSearch },
   vendors:  { label: '🏢 廠商',      render: renderVendors },
   watch:    { label: '🟡 觀察名單',  render: renderWatch },
-  pending:  { label: '🔴 待處理',    render: renderPending },
-  removed:  { label: '⚫ 已下架',    render: renderRemoved },
+  pending:  { label: '🔴 該下架',    render: renderPending },
+  waiting:  { label: '🟠 待廠商處理', render: renderWaiting },
+  removed:  { label: '⚫ 處理紀錄',  render: renderRemoved },
   products: { label: '📦 商品主檔',  render: renderProducts },
   data:     { label: '📊 Excel',     render: renderData },
   settings: { label: '⚙️ 設定',      render: renderSettings },
@@ -757,10 +791,12 @@ function render() {
   const bs = allBatches();
   const nWatch = bs.filter(b => b.status === 'watch').length;
   const nPend = bs.filter(b => b.status === 'pend').length;
+  const nWait = Store.listRemovals().filter(isWaiting).length;
   $('#nav').innerHTML = Object.entries(PAGES).map(([k, p]) => {
     let cnt = '';
     if (k === 'watch' && nWatch) cnt = `<span class="cnt">${nWatch}</span>`;
     if (k === 'pending' && nPend) cnt = `<span class="cnt hot">${nPend}</span>`;
+    if (k === 'waiting' && nWait) cnt = `<span class="cnt">${nWait}</span>`;
     return `<a href="#${k}" class="${k === route || (k === 'vendors' && route === 'vendor') ? 'active' : ''}">${p.label}${cnt}</a>`;
   }).join('');
   const act = $('#nav a.active');
@@ -782,8 +818,9 @@ function renderHome() {
   const pend = bs.filter(b => b.status === 'pend');
   const expired = pend.filter(b => b.days < 0);
   const rems = Store.listRemovals();
+  const wait = rems.filter(isWaiting);
   const month = today().slice(0, 7);
-  const remMonth = rems.filter(r => r.date.startsWith(month));
+  const doneMonth = rems.filter(r => r.handled && r.handled.startsWith(month));
   const s = Store.getSettings();
 
   let backupMsg, warn = true;
@@ -805,12 +842,13 @@ function renderHome() {
     </div>
     <div class="stats">
       <a class="stat watch" href="#watch"><div class="lbl">🟡 觀察名單</div><div class="num">${watch.length}<small> 批</small></div><div class="det">91～180 天｜共 ${sumQty(watch)} 件</div></a>
-      <a class="stat pend" href="#pending"><div class="lbl">🔴 待處理</div><div class="num">${pend.length}<small> 批</small></div><div class="det">90 天內｜共 ${sumQty(pend)} 件${expired.length ? `｜已過期 ${expired.length} 批` : ''}</div></a>
-      <a class="stat done" href="#removed"><div class="lbl">⚫ 已下架</div><div class="num">${rems.length}<small> 筆</small></div><div class="det">本月 ${remMonth.length} 筆｜共 ${sumQty(remMonth)} 件</div></a>
+      <a class="stat pend" href="#pending"><div class="lbl">🔴 該下架</div><div class="num">${pend.length}<small> 批</small></div><div class="det">90 天內｜共 ${sumQty(pend)} 件${expired.length ? `｜已過期 ${expired.length} 批` : ''}</div></a>
+      <a class="stat wait" href="#waiting"><div class="lbl">🟠 待廠商處理</div><div class="num">${wait.length}<small> 筆</small></div><div class="det">已下架、等廠商退換貨｜共 ${sumQty(wait)} 件</div></a>
+      <a class="stat done" href="#removed"><div class="lbl">⚫ 處理紀錄</div><div class="num">${rems.length - wait.length}<small> 筆</small></div><div class="det">本月處理 ${doneMonth.length} 筆｜共 ${sumQty(doneMonth)} 件</div></a>
     </div>
     <div class="card">
-      <h3>🔴 今日待處理清單 <small>（效期 90 天內含已過期，等待廠商退貨｜${pend.length} 批、${sumQty(pend)} 件）</small></h3>
-      ${batchTable(pend, { empty: '🎉 目前沒有待處理的商品' })}
+      <h3>🔴 今日該下架清單 <small>（效期 90 天內含已過期，下架後移到🟠待廠商處理｜${pend.length} 批、${sumQty(pend)} 件）</small></h3>
+      ${batchTable(pend, { empty: '🎉 目前沒有該下架的商品' })}
     </div>`;
 }
 
@@ -939,11 +977,13 @@ function drawSearch() {
 function removalHistory(barcode) {
   const rs = Store.listRemovals().filter(r => r.barcode === barcode)
     .sort((a, b) => b.date.localeCompare(a.date));
-  if (!rs.length) return '<p class="muted" style="margin:8px 0 0">⚫ 沒有下架／退貨紀錄</p>';
-  return `<details class="rm-hist" style="margin-top:10px"><summary style="cursor:pointer;font-weight:bold">⚫ 下架／退貨紀錄（${rs.length} 筆、${sumQty(rs)} 件，最近一次 ${rs[0].date}）</summary>
-    <table class="tbl" style="margin-top:6px"><thead><tr><th>下架日期</th><th>數量</th><th>效期</th><th>原因</th><th>備註</th></tr></thead><tbody>
+  if (!rs.length) return '<p class="muted" style="margin:8px 0 0">⚫ 沒有下架／退換貨紀錄</p>';
+  const nWait = rs.filter(isWaiting).length;
+  return `<details class="rm-hist" style="margin-top:10px"><summary style="cursor:pointer;font-weight:bold">⚫ 下架／退換貨紀錄（${rs.length} 筆、${sumQty(rs)} 件，最近下架 ${rs[0].date}${nWait ? `，<span style="color:var(--wait)">${nWait} 筆等廠商處理</span>` : ''}）</summary>
+    <table class="tbl" style="margin-top:6px"><thead><tr><th>下架日期</th><th>數量</th><th>效期</th><th>下架原因</th><th>狀態／處理結果</th><th>處理日期</th><th>單號</th><th>處理人</th><th>備註</th></tr></thead><tbody>
     ${rs.map(r => `<tr><td data-label="下架日期" class="mono">${r.date}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td>
-      <td data-label="原因">${esc(reasonText(r))}</td><td data-label="備註">${esc(r.note)}</td></tr>`).join('')}</tbody></table></details>`;
+      <td data-label="下架原因">${esc(reasonText(r))}</td><td data-label="狀態／處理結果">${r.handled ? `<b>${esc(resultText(r))}</b>` : badge('wait')}</td>
+      <td data-label="處理日期" class="mono">${r.handled || '—'}</td><td data-label="單號">${esc(r.docNo)}</td><td data-label="處理人">${esc(r.handler)}</td><td data-label="備註">${esc(r.note)}</td></tr>`).join('')}</tbody></table></details>`;
 }
 
 /* ---------- 觀察名單 / 待處理 ---------- */
@@ -957,10 +997,78 @@ function renderWatch() {
 function renderPending() {
   const list = allBatches().filter(b => b.status === 'pend');
   const exp = list.filter(b => b.days < 0);
-  $('#app').innerHTML = `<h2>🔴 待處理 <small>效期 90 天內（含已過期），等待廠商退貨</small></h2>
+  $('#app').innerHTML = `<h2>🔴 該下架 <small>效期 90 天內（含已過期），下架後移到🟠待廠商處理</small></h2>
     <div class="toolbar"><span class="muted">共 ${list.length} 批、${sumQty(list)} 件${exp.length ? `，<b class="red">其中已過期 ${exp.length} 批</b>` : ''}</span><span style="flex:1"></span>
-    <button class="btn ghost" data-act="export-list" data-kind="pend">匯出 Excel（給廠商退貨用）</button></div>
-    <div class="card">${batchTable(list, { actions: ['edit', 'remove'], empty: '🎉 目前沒有待處理的商品' })}</div>`;
+    <button class="btn ghost" data-act="export-list" data-kind="pend">匯出 Excel</button></div>
+    <div class="card">${batchTable(list, { actions: ['edit', 'remove'], empty: '🎉 目前沒有該下架的商品' })}</div>`;
+}
+
+/* ---------- 待廠商處理 ---------- */
+/** 待廠商處理清單（可勾選），依廠商分組；groupTitle=false 時不顯示廠商標題（廠商頁用） */
+function waitTable(list, { groupTitle = true } = {}) {
+  if (!list.length) return '<div class="empty">🎉 目前沒有等待廠商處理的商品</div>';
+  const groups = new Map();
+  list.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(r => {
+    const k = vendorKey(r.vendor);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
+  });
+  return [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh-Hant')).map(([v, rs]) => `<div class="card vgroup">
+    <h3>${groupTitle ? vendorLink(v === NO_VENDOR ? '' : v) : ''}<small>${rs.length} 筆、${sumQty(rs)} 件</small><span style="flex:1"></span>
+      <label class="muted" style="font-size:14px;font-weight:normal"><input type="checkbox" class="ck ck-all"> 全選</label>
+      <button class="btn sm primary" data-act="handle-checked">✔ 勾選的處理完成</button></h3>
+    <table class="tbl"><thead><tr><th></th><th>下架日期</th><th>商品名</th><th>條碼</th><th>數量</th><th>效期</th><th>下架原因</th><th>備註</th><th></th></tr></thead><tbody>
+    ${rs.map(r => `<tr><td data-label="勾選"><input type="checkbox" class="ck ck-one" value="${r.id}"></td><td data-label="下架日期" class="mono">${r.date}</td><td data-label="商品名"><b>${esc(r.name)}</b></td>
+      <td data-label="條碼" class="mono">${esc(r.barcode)}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td>
+      <td data-label="下架原因">${esc(reasonText(r))}</td><td data-label="備註">${esc(r.note)}</td>
+      <td class="acts-cell"><button class="btn sm primary" data-act="handle-one" data-id="${r.id}">處理完成</button>
+      <button class="btn sm ghost dt" data-act="del-removal" data-id="${r.id}">刪除</button></td></tr>`).join('')}</tbody></table></div>`).join('');
+}
+function renderWaiting() {
+  const list = Store.listRemovals().filter(isWaiting);
+  $('#app').innerHTML = `<h2>🟠 待廠商處理 <small>已下架、等廠商來退貨／換貨；處理完按「處理完成」記錄結果</small></h2>
+    <div class="toolbar"><span class="muted">共 ${list.length} 筆、${sumQty(list)} 件</span><span style="flex:1"></span>
+    <button class="btn ghost" data-act="export-list" data-kind="wait">匯出 Excel（給廠商用）</button></div>
+    ${waitTable(list)}`;
+}
+/** 廠商處理完成的表單 */
+function openHandleModal(ids) {
+  const rs = ids.map(id => Store.listRemovals().find(r => r.id === id)).filter(Boolean);
+  if (!rs.length) { alert('請先勾選要處理的商品'); return; }
+  const last = Store.getSettings().lastHandler || '';
+  openModal(`<h3>✔ 廠商處理完成（${rs.length} 筆、${sumQty(rs)} 件）</h3>
+    <div class="pinfo">${rs.slice(0, 8).map(r => `<b>${esc(r.name)}</b> ×${r.qty}<span class="muted">（效期 ${r.expiry}）</span>`).join('<br>')}${rs.length > 8 ? `<br><span class="muted">…還有 ${rs.length - 8} 筆</span>` : ''}</div>
+    <form id="hdForm" autocomplete="off">
+      <div class="field"><label>處理結果 *</label><div class="reasons">
+        ${RESULTS.map(r => `<label class="chip"><input type="radio" name="result" value="${r}" ${r === '退貨' ? 'checked' : ''}>${r}</label>`).join('')}
+      </div></div>
+      <div class="field" id="otherWrap" hidden><label>其他原因 *</label><input name="resultDetail" placeholder="例如：折價出清、廠商不收"></div>
+      <div class="grid2">
+        <div class="field"><label>處理日期</label><input name="handled" type="date" value="${today()}" required></div>
+        <div class="field"><label>單號</label><input name="docNo" placeholder="退貨單／換貨單號（選填）"></div>
+      </div>
+      <div class="field"><label>處理人</label><input name="handler" value="${esc(last)}" placeholder="選填"></div>
+      <div class="acts"><button type="button" class="btn ghost" data-close>取消</button><button class="btn primary lg">確認處理完成</button></div>
+    </form>`);
+  const f = $('#hdForm');
+  const syncOther = () => {
+    const isOther = f.result.value === '其他';
+    $('#otherWrap').hidden = !isOther;
+    if (isOther) $('[name=resultDetail]', f).focus();
+  };
+  $$('[name=result]', f).forEach(r => r.addEventListener('change', syncOther));
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = formData(f);
+    if (d.result === '其他' && !d.resultDetail.trim()) { alert('請填寫其他原因'); $('[name=resultDetail]', f).focus(); return; }
+    try {
+      const n = await Store.handleRemovals(rs.map(r => r.id), d);
+      if (d.handler.trim() !== last) await Store.saveSettings({ lastHandler: d.handler.trim() });
+      toast(`已記錄 ${n} 筆：${resultText(d)}`);
+      closeModal();
+      render();
+    } catch (err) { alert(err.message); }
+  });
 }
 
 /* ---------- 下架 ---------- */
@@ -1002,7 +1110,7 @@ function openRemoveModal(batchId) {
     if (!confirm(`確定要下架嗎？\n\n商品：${b.name}\n效期：${b.expiry}\n下架數量：${q}${q < b.qty ? `（部分下架，剩 ${b.qty - q} 件留在清單）` : '（全部下架）'}\n原因：${rText}`)) return;
     try {
       await Store.removeBatch(b.id, d);
-      toast(`已下架：${b.name} ×${q}`);
+      toast(`已下架：${b.name} ×${q}，移到🟠待廠商處理`);
       closeModal();
       render();
     } catch (err) { alert(err.message); }
@@ -1010,21 +1118,22 @@ function openRemoveModal(batchId) {
 }
 
 function filteredRemovals() {
-  const { from, to, reason, q } = removedFilter;
+  const { from, to, reason, result, q } = removedFilter;
   const kw = q.trim().toLowerCase();
-  return Store.listRemovals().filter(r =>
-    (!from || r.date >= from) && (!to || r.date <= to) && (!reason || r.reason === reason) &&
-    (!kw || [r.barcode, r.name, r.itemNo, r.vendor, r.note, r.reasonDetail].some(v => String(v || '').toLowerCase().includes(kw)))
-  ).sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name, 'zh-Hant'));
+  return Store.listRemovals().filter(r => r.handled &&
+    (!from || r.handled >= from) && (!to || r.handled <= to) && (!reason || r.reason === reason) && (!result || r.result === result) &&
+    (!kw || [r.barcode, r.name, r.itemNo, r.vendor, r.note, r.reasonDetail, r.resultDetail, r.docNo, r.handler].some(v => String(v || '').toLowerCase().includes(kw)))
+  ).sort((a, b) => b.handled.localeCompare(a.handled) || a.name.localeCompare(b.name, 'zh-Hant'));
 }
 function renderRemoved() {
   const f = removedFilter;
-  $('#app').innerHTML = `<h2>⚫ 已下架名單與紀錄</h2>
+  $('#app').innerHTML = `<h2>⚫ 處理紀錄 <small>廠商已處理（退貨／換貨／報廢／其他）的紀錄，可搜尋備查</small></h2>
     <div class="card"><form id="rmFilter" class="toolbar" style="margin:0">
-      <div class="field"><label>下架日期（起）</label><input type="date" name="from" value="${f.from}"></div>
-      <div class="field"><label>下架日期（迄）</label><input type="date" name="to" value="${f.to}"></div>
+      <div class="field"><label>處理日期（起）</label><input type="date" name="from" value="${f.from}"></div>
+      <div class="field"><label>處理日期（迄）</label><input type="date" name="to" value="${f.to}"></div>
+      <div class="field"><label>處理結果</label><select name="result"><option value="">全部結果</option>${RESULTS.map(r => `<option ${r === f.result ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
       <div class="field"><label>下架原因</label><select name="reason"><option value="">全部原因</option>${REASONS.map(r => `<option ${r === f.reason ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
-      <div class="field" style="flex:1;min-width:160px"><label>關鍵字</label><input name="q" value="${esc(f.q)}" placeholder="商品名、條碼、廠商、備註…"></div>
+      <div class="field" style="flex:1;min-width:160px"><label>關鍵字</label><input name="q" value="${esc(f.q)}" placeholder="商品名、條碼、廠商、單號、處理人…"></div>
       <button type="button" class="btn sm ghost" data-act="rm-quick" data-range="month">本月</button>
       <button type="button" class="btn sm ghost" data-act="rm-quick" data-range="last">上個月</button>
       <button type="button" class="btn sm ghost" data-act="rm-quick" data-range="clear">清除篩選</button>
@@ -1040,18 +1149,19 @@ function renderRemoved() {
 function drawRemoved() {
   const list = filteredRemovals();
   $('#rmSum').textContent = `共 ${list.length} 筆、${sumQty(list)} 件`;
-  $('#rmList').innerHTML = !list.length ? '<div class="empty">沒有符合的下架紀錄</div>' :
-    `<table class="tbl"><thead><tr><th>下架日期</th><th>商品名</th><th>廠商</th><th>品號</th><th>條碼</th><th>數量</th><th>效期</th><th>原因</th><th>備註</th><th></th></tr></thead><tbody>
-    ${list.map(r => `<tr><td data-label="下架日期" class="mono">${r.date}</td><td data-label="商品名"><b>${esc(r.name)}</b></td><td data-label="廠商">${vendorLink(r.vendor)}</td><td data-label="品號">${esc(r.itemNo)}</td>
+  $('#rmList').innerHTML = !list.length ? '<div class="empty">沒有符合的處理紀錄</div>' :
+    `<table class="tbl"><thead><tr><th>處理日期</th><th>處理結果</th><th>商品名</th><th>廠商</th><th>條碼</th><th>數量</th><th>效期</th><th>下架日期</th><th>下架原因</th><th>單號</th><th>處理人</th><th>備註</th><th></th></tr></thead><tbody>
+    ${list.map(r => `<tr><td data-label="處理日期" class="mono">${r.handled}</td><td data-label="處理結果"><b>${esc(resultText(r))}</b></td><td data-label="商品名"><b>${esc(r.name)}</b></td><td data-label="廠商">${vendorLink(r.vendor)}</td>
       <td data-label="條碼" class="mono">${esc(r.barcode)}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td>
-      <td data-label="原因">${badge('done')} ${esc(reasonText(r))}</td><td data-label="備註">${esc(r.note)}</td>
-      <td class="acts-cell"><button class="btn sm ghost dt" data-act="del-removal" data-id="${r.id}">刪除紀錄</button></td></tr>`).join('')}</tbody></table>`;
+      <td data-label="下架日期" class="mono">${r.date}</td><td data-label="下架原因">${esc(reasonText(r))}</td><td data-label="單號">${esc(r.docNo)}</td><td data-label="處理人">${esc(r.handler)}</td><td data-label="備註">${esc(r.note)}</td>
+      <td class="acts-cell"><button class="btn sm ghost" data-act="unhandle" data-id="${r.id}">退回待處理</button>
+      <button class="btn sm ghost dt" data-act="del-removal" data-id="${r.id}">刪除</button></td></tr>`).join('')}</tbody></table>`;
 }
 
 /* ---------- 廠商分類 ---------- */
 const NO_VENDOR = '（未填廠商）';
 let vendorQ = '';
-let vendorTab = 'pend';
+let vendorTab = 'wait';
 const vendorKey = v => str(v) || NO_VENDOR;
 const vendorHref = v => '#vendor/' + encodeURIComponent(vendorKey(v));
 const vendorLink = v => `<a class="vlink" href="${vendorHref(v)}">${esc(vendorKey(v))}</a>`;
@@ -1062,13 +1172,17 @@ function vendorSummary() {
   const map = new Map();
   const get = v => {
     const k = vendorKey(v);
-    if (!map.has(k)) map.set(k, { name: k, products: 0, pend: [], watch: [], ok: [], removedMonth: 0 });
+    if (!map.has(k)) map.set(k, { name: k, products: 0, pend: [], watch: [], ok: [], wait: [], removedMonth: 0 });
     return map.get(k);
   };
   Store.listProducts().forEach(p => get(p.vendor).products++);
   allBatches().forEach(b => get(b.vendor)[b.status].push(b));
   const month = today().slice(0, 7);
-  Store.listRemovals().forEach(r => { if (r.date.startsWith(month) && map.has(vendorKey(r.vendor))) map.get(vendorKey(r.vendor)).removedMonth++; });
+  Store.listRemovals().forEach(r => {
+    if (!map.has(vendorKey(r.vendor))) return;
+    const v = map.get(vendorKey(r.vendor));
+    if (isWaiting(r)) v.wait.push(r); else if (r.handled.startsWith(month)) v.removedMonth++;
+  });
   return [...map.values()];
 }
 
@@ -1083,16 +1197,17 @@ function renderVendors() {
 function drawVendors() {
   const q = vendorQ.trim().toLowerCase();
   const list = vendorSummary().filter(v => !q || v.name.toLowerCase().includes(q))
-    .sort((a, b) => (a.name === NO_VENDOR) - (b.name === NO_VENDOR) || b.pend.length - a.pend.length || b.watch.length - a.watch.length || a.name.localeCompare(b.name, 'zh-Hant'));
+    .sort((a, b) => (a.name === NO_VENDOR) - (b.name === NO_VENDOR) || b.wait.length - a.wait.length || b.pend.length - a.pend.length || b.watch.length - a.watch.length || a.name.localeCompare(b.name, 'zh-Hant'));
   $('#vendorList').innerHTML = !list.length ? `<div class="empty">${Store.listProducts().length ? '找不到符合的廠商' : '還沒有商品資料，請先建立商品主檔'}</div>` :
     `<div class="vgrid">${list.map(v => `<a class="vcard ${v.pend.length ? 'has-pend' : v.watch.length ? 'has-watch' : ''}" href="${'#vendor/' + encodeURIComponent(v.name)}">
       <div class="vname">${esc(v.name)}</div>
       <div class="vmeta">${v.products} 項商品</div>
       <div class="vstats">
-        <span class="badge pend">🔴 待處理 ${v.pend.length} 批${v.pend.length ? `／${sumQty(v.pend)} 件` : ''}</span>
+        ${v.wait.length ? `<span class="badge wait">🟠 待廠商處理 ${v.wait.length} 筆／${sumQty(v.wait)} 件</span>` : ''}
+        <span class="badge pend">🔴 該下架 ${v.pend.length} 批${v.pend.length ? `／${sumQty(v.pend)} 件` : ''}</span>
         <span class="badge watch">🟡 觀察 ${v.watch.length} 批${v.watch.length ? `／${sumQty(v.watch)} 件` : ''}</span>
         <span class="badge ok">🟢 正常 ${v.ok.length} 批</span>
-        ${v.removedMonth ? `<span class="badge done">⚫ 本月下架 ${v.removedMonth} 筆</span>` : ''}
+        ${v.removedMonth ? `<span class="badge done">⚫ 本月處理 ${v.removedMonth} 筆</span>` : ''}
       </div></a>`).join('')}</div>`;
 }
 
@@ -1102,12 +1217,14 @@ function renderVendorDetail(name) {
   const products = Store.listProducts().filter(p => match(p.vendor)).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
   const bs = allBatches().filter(b => match(b.vendor));
   const pend = bs.filter(b => b.status === 'pend'), watch = bs.filter(b => b.status === 'watch'), ok = bs.filter(b => b.status === 'ok');
-  const rems = Store.listRemovals().filter(r => match(r.vendor)).sort((a, b) => b.date.localeCompare(a.date));
+  const allRems = Store.listRemovals().filter(r => match(r.vendor));
+  const wait = allRems.filter(isWaiting);
+  const rems = allRems.filter(r => r.handled).sort((a, b) => b.handled.localeCompare(a.handled));
   const tabs = [
-    ['pend', `🔴 待處理 ${pend.length}`], ['watch', `🟡 觀察 ${watch.length}`], ['ok', `🟢 正常 ${ok.length}`],
-    ['all', `全部批次 ${bs.length}`], ['items', `📦 品項清單 ${products.length}`], ['removed', `⚫ 下架紀錄 ${rems.length}`],
+    ['wait', `🟠 待廠商處理 ${wait.length}`], ['pend', `🔴 該下架 ${pend.length}`], ['watch', `🟡 觀察 ${watch.length}`], ['ok', `🟢 正常 ${ok.length}`],
+    ['all', `全部批次 ${bs.length}`], ['items', `📦 品項清單 ${products.length}`], ['removed', `⚫ 處理紀錄 ${rems.length}`],
   ];
-  if (!tabs.some(t => t[0] === vendorTab)) vendorTab = 'pend';
+  if (!tabs.some(t => t[0] === vendorTab)) vendorTab = 'wait';
   let body;
   if (vendorTab === 'items') {
     body = !products.length ? '<div class="empty">沒有商品</div>' :
@@ -1120,11 +1237,13 @@ function renderVendorDetail(name) {
           <td data-label="最近效期" class="mono">${first ? first.expiry : '—'}</td><td data-label="狀態">${first ? badge(first.status) : ''}</td>
           <td class="acts-cell"><button class="btn sm ghost" data-act="edit-product" data-id="${p.id}">編輯</button></td></tr>`;
       }).join('')}</tbody></table>`;
+  } else if (vendorTab === 'wait') {
+    body = waitTable(wait, { groupTitle: false });
   } else if (vendorTab === 'removed') {
-    body = !rems.length ? '<div class="empty">沒有下架紀錄</div>' :
-      `<table class="tbl"><thead><tr><th>下架日期</th><th>商品名</th><th>條碼</th><th>數量</th><th>效期</th><th>原因</th><th>備註</th></tr></thead><tbody>
-      ${rems.map(r => `<tr><td data-label="下架日期" class="mono">${r.date}</td><td data-label="商品名"><b>${esc(r.name)}</b></td><td data-label="條碼" class="mono">${esc(r.barcode)}</td>
-        <td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td><td data-label="原因">${esc(reasonText(r))}</td><td data-label="備註">${esc(r.note)}</td></tr>`).join('')}</tbody></table>
+    body = !rems.length ? '<div class="empty">沒有處理紀錄</div>' :
+      `<table class="tbl"><thead><tr><th>處理日期</th><th>處理結果</th><th>商品名</th><th>條碼</th><th>數量</th><th>效期</th><th>下架原因</th><th>單號</th><th>處理人</th><th>備註</th></tr></thead><tbody>
+      ${rems.map(r => `<tr><td data-label="處理日期" class="mono">${r.handled}</td><td data-label="處理結果"><b>${esc(resultText(r))}</b></td><td data-label="商品名"><b>${esc(r.name)}</b></td><td data-label="條碼" class="mono">${esc(r.barcode)}</td>
+        <td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td><td data-label="下架原因">${esc(reasonText(r))}</td><td data-label="單號">${esc(r.docNo)}</td><td data-label="處理人">${esc(r.handler)}</td><td data-label="備註">${esc(r.note)}</td></tr>`).join('')}</tbody></table>
       <p class="sum">共 ${rems.length} 筆、${sumQty(rems)} 件</p>`;
   } else {
     const list = { pend, watch, ok, all: bs }[vendorTab];
@@ -1133,9 +1252,10 @@ function renderVendorDetail(name) {
   $('#app').innerHTML = `<div class="toolbar"><a class="btn ghost sm" href="#vendors" style="text-decoration:none">← 廠商列表</a></div>
     <h2>🏢 ${esc(name)}</h2>
     <div class="stats">
-      <div class="stat pend"><div class="lbl">🔴 待處理</div><div class="num">${pend.length}<small> 批</small></div><div class="det">共 ${sumQty(pend)} 件</div></div>
+      <div class="stat wait"><div class="lbl">🟠 待廠商處理</div><div class="num">${wait.length}<small> 筆</small></div><div class="det">共 ${sumQty(wait)} 件</div></div>
+      <div class="stat pend"><div class="lbl">🔴 該下架</div><div class="num">${pend.length}<small> 批</small></div><div class="det">共 ${sumQty(pend)} 件</div></div>
       <div class="stat watch"><div class="lbl">🟡 觀察名單</div><div class="num">${watch.length}<small> 批</small></div><div class="det">共 ${sumQty(watch)} 件</div></div>
-      <div class="stat done"><div class="lbl">📦 商品品項</div><div class="num">${products.length}<small> 項</small></div><div class="det">正常 ${ok.length} 批｜已下架 ${rems.length} 筆</div></div>
+      <div class="stat done"><div class="lbl">📦 商品品項</div><div class="num">${products.length}<small> 項</small></div><div class="det">正常 ${ok.length} 批｜已處理 ${rems.length} 筆</div></div>
     </div>
     <div class="toolbar">
       <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${k === vendorTab ? 'on' : ''}" data-act="vendor-tab" data-tab="${k}">${l}</button>`).join('')}</div>
@@ -1310,7 +1430,8 @@ function batchRowsForExcel(list) {
   return list.map(b => ({ 商品條碼: b.barcode, 商品名: b.name, 廠商: b.vendor, 品號: b.itemNo, 數量: b.qty, 效期: b.expiry, 剩餘天數: b.days, 狀態: STATUS[b.status].label, 建立日期: b.createdAt }));
 }
 function removalRowsForExcel(list) {
-  return list.map(r => ({ 下架日期: r.date, 商品條碼: r.barcode, 商品名: r.name, 廠商: r.vendor, 品號: r.itemNo, 數量: r.qty, 效期: r.expiry, 下架原因: r.reason, 特殊原因說明: r.reasonDetail || '', 備註: r.note || '' }));
+  return list.map(r => ({ 下架日期: r.date, 商品條碼: r.barcode, 商品名: r.name, 廠商: r.vendor, 品號: r.itemNo, 數量: r.qty, 效期: r.expiry, 下架原因: r.reason, 特殊原因說明: r.reasonDetail || '', 備註: r.note || '',
+    狀態: r.handled ? '已處理' : '待廠商處理', 處理日期: r.handled || '', 處理結果: r.result || '', 其他原因說明: r.resultDetail || '', 單號: r.docNo || '', 處理人: r.handler || '' }));
 }
 function addSheet(wb, rows, name, head) {
   const ws = rows.length ? XLSX.utils.json_to_sheet(rows) : XLSX.utils.aoa_to_sheet([head]);
@@ -1327,7 +1448,7 @@ async function exportAll() {
   const products = Store.listProducts().map(p => ({ 廠商: p.vendor, 商品名: p.name, 品號: p.itemNo, 商品條碼: p.barcode }));
   addSheet(wb, products, '商品主檔', PRODUCT_HEAD);
   addSheet(wb, batchRowsForExcel(allBatches()), '效期批次', ['商品條碼', '商品名', '廠商', '品號', '數量', '效期', '剩餘天數', '狀態', '建立日期']);
-  addSheet(wb, removalRowsForExcel(Store.listRemovals().sort((a, b) => a.date.localeCompare(b.date))), '下架紀錄', ['下架日期', '商品條碼', '商品名', '廠商', '品號', '數量', '效期', '下架原因', '特殊原因說明', '備註']);
+  addSheet(wb, removalRowsForExcel(Store.listRemovals().sort((a, b) => a.date.localeCompare(b.date))), '下架紀錄', ['下架日期', '商品條碼', '商品名', '廠商', '品號', '數量', '效期', '下架原因', '特殊原因說明', '備註', '狀態', '處理日期', '處理結果', '其他原因說明', '單號', '處理人']);
   const info = XLSX.utils.aoa_to_sheet([['項目', '內容'], ['分店名稱', Store.getSettings().storeName || ''], ['匯出時間', new Date().toLocaleString('zh-TW')], ['說明', '此檔可在「Excel → 從備份檔還原」匯入']]);
   info['!cols'] = [{ wch: 12 }, { wch: 40 }];
   XLSX.utils.book_append_sheet(wb, info, '備份資訊');
@@ -1341,11 +1462,15 @@ function exportList(kind) {
   const wb = XLSX.utils.book_new();
   let name;
   if (kind === 'removed') {
-    addSheet(wb, removalRowsForExcel(filteredRemovals()), '下架紀錄', ['下架日期']);
-    name = '下架紀錄';
+    addSheet(wb, removalRowsForExcel(filteredRemovals()), '處理紀錄', ['下架日期']);
+    name = '處理紀錄';
+  } else if (kind === 'wait') {
+    const list = Store.listRemovals().filter(isWaiting).sort((a, b) => vendorKey(a.vendor).localeCompare(vendorKey(b.vendor), 'zh-Hant') || a.date.localeCompare(b.date));
+    addSheet(wb, removalRowsForExcel(list), '待廠商處理', ['下架日期']);
+    name = '待廠商處理';
   } else {
     const list = allBatches().filter(b => b.status === kind);
-    name = kind === 'pend' ? '待處理清單' : '觀察名單';
+    name = kind === 'pend' ? '該下架清單' : '觀察名單';
     addSheet(wb, batchRowsForExcel(list), name, ['商品條碼']);
   }
   XLSX.writeFile(wb, `${name}_${storeTag()}_${dateTag()}.xlsx`);
@@ -1376,7 +1501,9 @@ async function restoreBackup(file) {
       const x = {
         date: parseDate(r['下架日期']), barcode: str(r['商品條碼']), name: str(r['商品名']), vendor: str(r['廠商']), itemNo: str(r['品號']),
         qty: Number(r['數量']), expiry: parseDate(r['效期']) || '', reason: str(r['下架原因']), reasonDetail: str(r['特殊原因說明']), note: str(r['備註']),
+        handled: parseDate(r['處理日期']) || '', result: str(r['處理結果']), resultDetail: str(r['其他原因說明']), docNo: str(r['單號']), handler: str(r['處理人']),
       };
+      if (x.handled && !RESULTS.includes(x.result)) { x.resultDetail = x.resultDetail || x.result; x.result = '其他'; }
       if (!x.date || !x.barcode || !(x.qty > 0)) { bad++; continue; }
       if (!REASONS.includes(x.reason)) { x.reasonDetail = x.reasonDetail || x.reason; x.reason = '特殊原因'; }
       x.createdAt = x.date;
@@ -1487,7 +1614,7 @@ function renderSettings() {
 
     <div class="card"><h3>資料</h3>
       <p>商品主檔 <b>${Store.listProducts().length}</b> 項｜效期批次 <b>${Store.listBatches().length}</b> 批｜下架紀錄 <b>${Store.listRemovals().length}</b> 筆</p>
-      <p class="muted" style="font-size:14px">狀態規則：剩 181 天以上為正常；91～180 天為🟡觀察名單；90 天內（含已過期）為🔴待處理；手動下架後移入⚫已下架。</p>
+      <p class="muted" style="font-size:14px">狀態規則：剩 181 天以上為正常；91～180 天為🟡觀察名單；90 天內（含已過期）為🔴該下架；按「下架」後移到🟠待廠商處理；廠商退貨／換貨後按「處理完成」記錄結果，移入⚫處理紀錄。</p>
       <button class="btn ghost dt" data-act="clear-all">${cloud ? '清除本店雲端批次與下架紀錄' : '清除本機全部資料'}</button></div>`;
 
   const f = $('#setForm');
@@ -1560,6 +1687,16 @@ const ACTIONS = {
     if (!confirm(`確定要刪除商品「${p.name}」嗎？${bs.length ? `\n\n⚠️ 這個商品還有 ${bs.length} 筆效期批次（共 ${sumQty(bs)} 件），會一起刪除！` : ''}\n（已下架紀錄會保留）${Store.isCloud() ? '\n\n※ 商品主檔各分店共用，刪除後所有分店都看不到這個商品' : ''}`)) return;
     await Store.deleteProduct(p.id); toast('已刪除商品'); render();
   },
+  'handle-one': el => openHandleModal([el.dataset.id]),
+  'handle-checked'(el) {
+    const g = el.closest('.vgroup');
+    openHandleModal($$('.ck-one:checked', g).map(c => c.value));
+  },
+  async 'unhandle'(el) {
+    const r = Store.listRemovals().find(x => x.id === el.dataset.id); if (!r) return;
+    if (!confirm(`把這筆退回「待廠商處理」？（處理結果、單號會清除）\n\n${r.name}｜數量 ${r.qty}｜${resultText(r)}`)) return;
+    await Store.unhandleRemoval(r.id); toast('已退回待廠商處理'); render();
+  },
   async 'del-removal'(el) {
     const r = Store.listRemovals().find(x => x.id === el.dataset.id); if (!r) return;
     if (!confirm(`確定要刪除這筆下架紀錄嗎？（無法復原）\n\n${r.name}｜${r.date}｜數量 ${r.qty}`)) return;
@@ -1579,7 +1716,7 @@ const ACTIONS = {
     const n = new Date();
     if (el.dataset.range === 'month') Object.assign(removedFilter, { from: ymd(new Date(n.getFullYear(), n.getMonth(), 1)), to: ymd(new Date(n.getFullYear(), n.getMonth() + 1, 0)) });
     else if (el.dataset.range === 'last') Object.assign(removedFilter, { from: ymd(new Date(n.getFullYear(), n.getMonth() - 1, 1)), to: ymd(new Date(n.getFullYear(), n.getMonth(), 0)) });
-    else Object.assign(removedFilter, { from: '', to: '', reason: '', q: '' });
+    else Object.assign(removedFilter, { from: '', to: '', reason: '', result: '', q: '' });
     render();
   },
   async 'clear-all'() {
@@ -1589,6 +1726,10 @@ const ACTIONS = {
     await Store.clearAll(); toast('已清除全部資料'); render();
   },
 };
+document.addEventListener('change', e => {
+  if (!e.target.classList.contains('ck-all')) return;
+  $$('.ck-one', e.target.closest('.vgroup')).forEach(c => { c.checked = e.target.checked; });
+});
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]');
   if (!el || !ACTIONS[el.dataset.act]) return;

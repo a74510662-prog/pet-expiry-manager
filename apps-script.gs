@@ -14,6 +14,8 @@
 
 const TOKEN = '請改成你自己的密碼';
 
+const SCHEMA = 2; // 2：下架紀錄加上廠商處理欄位（處理日期、處理結果、單號、處理人）
+
 const SHEETS = {
   products: {
     name: '商品主檔',
@@ -27,8 +29,10 @@ const SHEETS = {
   },
   removals: {
     name: '下架紀錄',
-    cols: ['id', '分店', '下架日期', '商品條碼', '商品名', '廠商', '品號', '數量', '效期', '下架原因', '特殊原因說明', '備註', '建立日期'],
-    keys: ['id', 'store', 'date', 'barcode', 'name', 'vendor', 'itemNo', 'qty', 'expiry', 'reason', 'reasonDetail', 'note', 'createdAt'],
+    cols: ['id', '分店', '下架日期', '商品條碼', '商品名', '廠商', '品號', '數量', '效期', '下架原因', '特殊原因說明', '備註', '建立日期',
+           '處理日期', '處理結果', '其他原因說明', '單號', '處理人'],
+    keys: ['id', 'store', 'date', 'barcode', 'name', 'vendor', 'itemNo', 'qty', 'expiry', 'reason', 'reasonDetail', 'note', 'createdAt',
+           'handled', 'result', 'resultDetail', 'docNo', 'handler'],
   },
 };
 
@@ -57,7 +61,7 @@ function handle(req) {
   const store = String(req.store || '').trim();
   switch (req.action) {
     case 'ping':
-      return { stores: listStores(), productCount: readT('products').length, rev: getRev() };
+      return { stores: listStores(), productCount: readT('products').length, rev: getRev(), schema: SCHEMA };
     case 'pull': {
       if (!store) throw new Error('請先設定分店名稱');
       const rev = getRev();
@@ -91,6 +95,10 @@ function sheetOf(t) {
     sh.getRange(1, 1, sh.getMaxRows(), def.cols.length).setNumberFormat('@');
     sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]).setFontWeight('bold');
     sh.setFrozenRows(1);
+  } else if (sh.getLastColumn() < def.cols.length) {
+    // 舊版工作表欄位較少：補上新欄位標題
+    sh.getRange(1, 1, sh.getMaxRows(), def.cols.length).setNumberFormat('@');
+    sh.getRange(1, 1, 1, def.cols.length).setValues([def.cols]).setFontWeight('bold');
   }
   return sh;
 }
