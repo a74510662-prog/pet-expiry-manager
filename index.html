@@ -118,7 +118,7 @@ h3{margin:0 0 10px;font-size:18px}
 .preview{font-size:14px;min-height:21px}
 .reasons{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:flex;align-items:center;gap:4px;border:1px solid #cfc8bb;border-radius:20px;padding:6px 12px;cursor:pointer;font-weight:600}
-.chip:has(input:checked){background:var(--grad2);color:var(--ink-on);border-color:var(--brand)}
+.chip.on,.chip:has(input:checked){background:var(--grad2);color:var(--ink-on);border-color:var(--brand)}
 .field .chip input{margin:0;width:auto;padding:0}
 
 .prod-head{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
@@ -129,6 +129,22 @@ h3{margin:0 0 10px;font-size:18px}
 .result .rh{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
 .steps{margin:6px 0 0;padding-left:22px}
 .steps li{margin:3px 0}
+
+/* 廠商 */
+a.vlink{color:inherit;text-decoration:underline dotted;text-underline-offset:3px}
+a.vlink:hover{color:var(--brand-d)}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.vcard{display:block;text-decoration:none;color:inherit;background:#fff;border:1px solid var(--line);border-left:6px solid #cfc8bb;border-radius:12px;padding:12px 14px}
+.vcard:hover{box-shadow:0 3px 12px rgba(0,0,0,.08)}
+.vcard.has-pend{border-left-color:var(--pend)}
+.vcard.has-watch{border-left-color:#e8b10e}
+.vname{font-size:18px;font-weight:800}
+.vmeta{color:var(--muted);font-size:13px;margin-bottom:6px}
+.vstats{display:flex;flex-wrap:wrap;gap:5px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px}
+.tab{border:1px solid var(--line);background:#fff;border-radius:20px;padding:5px 12px;cursor:pointer;font-weight:600;font-size:14px}
+.tab.on{background:var(--grad2);border-color:var(--brand);color:var(--ink-on)}
+#scanLog{background:#222;color:#9f9;font-size:12px;padding:8px;border-radius:8px;max-height:180px;overflow:auto;white-space:pre-wrap;margin:8px 0}
 
 /* 彈窗、提示 */
 .modal-back{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-start;justify-content:center;z-index:100;padding:6vh 12px;overflow:auto}
@@ -196,6 +212,15 @@ h3{margin:0 0 10px;font-size:18px}
 <input type="file" id="fileRestore" class="file-hidden" accept=".xlsx,.xls">
 
 <script>
+/* 舊版瀏覽器相容（PDA 用）與錯誤顯示 */
+if (!Object.fromEntries) Object.fromEntries = function (it) { var o = {}; Array.from(it).forEach(function (kv) { o[kv[0]] = kv[1]; }); return o; };
+window.addEventListener('error', function (e) {
+  var b = document.getElementById('errBar');
+  if (!b) { b = document.createElement('div'); b.id = 'errBar'; b.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:999;background:#c93a25;color:#fff;padding:8px 12px;font-size:13px'; document.body.appendChild(b); }
+  b.textContent = '⚠️ 網頁發生錯誤（請截圖給管理者）：' + (e.message || e) + ' @' + (e.lineno || '');
+});
+</script>
+<script>
 'use strict';
 
 /* =====================================================================
@@ -213,7 +238,7 @@ const STATUS = {
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const today = () => ymd(new Date());
@@ -273,7 +298,7 @@ const daysText = days => days < 0 ? `<b class="red">已過期 ${-days} 天</b>` 
  *  資料表：products（各店共用）/ batches / removals（各店分開）
  * ===================================================================== */
 const LS = {
-  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
   set(k, v) { localStorage.setItem(k, JSON.stringify(v)); },
   del(k) { localStorage.removeItem(k); },
 };
@@ -297,7 +322,7 @@ const RemoteAdapter = {
       throw new Error(e.name === 'AbortError' ? '連線逾時' : '無法連線到雲端（請檢查網路或網址）');
     } finally { clearTimeout(tm); }
     let j;
-    try { j = await res.json(); } catch { throw new Error('雲端回應格式錯誤，請確認貼的是「網頁應用程式」網址'); }
+    try { j = await res.json(); } catch (e) { throw new Error('雲端回應格式錯誤，請確認貼的是「網頁應用程式」網址'); }
     if (!j.ok) throw new Error(j.error || '雲端發生錯誤');
     return j;
   },
@@ -573,6 +598,11 @@ const Store = (() => {
       return rec;
     },
     async deleteRemoval(id) { await commit([{ t: 'del', table: 'removals', id }]); },
+    /** 廠商改名時，本店下架紀錄的廠商名稱一起更新 */
+    async renameRemovalVendor(from, to) {
+      const ops = db.removals.filter(r => r.vendor === from).map(r => ({ t: 'put', table: 'removals', rec: { ...r, vendor: to } }));
+      if (ops.length) await commit(ops);
+    },
 
     /* ---- 備份 / 還原 ---- */
     exportAll: () => JSON.parse(JSON.stringify(db)),
@@ -614,7 +644,7 @@ function batchTable(list, { actions = ['remove'], showProduct = true, empty = '�
   if (!list.length) return `<div class="empty">${empty}</div>`;
   const head = `${showProduct ? '<th>商品名</th><th>廠商</th><th>品號</th><th>條碼</th>' : ''}<th>數量</th><th>效期</th><th>剩餘天數</th><th>狀態</th><th>建立日期</th><th></th>`;
   const rows = list.map(b => `<tr class="row-${b.status}">
-    ${showProduct ? `<td data-label="商品名"><b>${esc(b.name)}</b></td><td data-label="廠商">${esc(b.vendor)}</td><td data-label="品號">${esc(b.itemNo)}</td><td data-label="條碼" class="mono">${esc(b.barcode)}</td>` : ''}
+    ${showProduct ? `<td data-label="商品名"><b>${esc(b.name)}</b></td><td data-label="廠商">${vendorLink(b.vendor)}</td><td data-label="品號">${esc(b.itemNo)}</td><td data-label="條碼" class="mono">${esc(b.barcode)}</td>` : ''}
     <td data-label="數量"><b>${b.qty}</b></td>
     <td data-label="效期" class="mono">${b.expiry}</td>
     <td data-label="剩餘天數">${daysText(b.days)}</td>
@@ -632,7 +662,8 @@ const reasonText = r => r.reason === '特殊原因' && r.reasonDetail ? `特殊�
 
 function productFields(p = {}) {
   return `<div class="grid2">
-    <div class="field"><label>廠商</label><input name="vendor" value="${esc(p.vendor)}"></div>
+    <div class="field"><label>廠商 <small>可從清單選，避免同一家打成不同名稱</small></label><input name="vendor" list="vendorDL" value="${esc(p.vendor)}" autocomplete="off">
+    <datalist id="vendorDL">${vendorNames().map(v => `<option value="${esc(v)}">`).join('')}</datalist></div>
     <div class="field"><label>商品名 *</label><input name="name" value="${esc(p.name)}" required></div>
     <div class="field"><label>品號</label><input name="itemNo" value="${esc(p.itemNo)}"></div>
     <div class="field"><label>商品條碼 *（不可重複）</label><input name="barcode" class="mono" value="${esc(p.barcode)}" required></div>
@@ -703,6 +734,7 @@ const PAGES = {
   home:     { label: '🏠 首頁',      render: renderHome },
   scan:     { label: '📷 掃描',      render: renderScan },
   search:   { label: '🔍 商品查詢',  render: renderSearch },
+  vendors:  { label: '🏢 廠商',      render: renderVendors },
   watch:    { label: '🟡 觀察名單',  render: renderWatch },
   pending:  { label: '🔴 待處理',    render: renderPending },
   removed:  { label: '⚫ 已下架',    render: renderRemoved },
@@ -713,10 +745,12 @@ const PAGES = {
 
 function render() {
   route = location.hash.slice(1) || 'home';
-  if (!PAGES[route]) route = 'home';
+  let routeArg = '';
+  if (route.startsWith('vendor/')) { routeArg = decodeURIComponent(route.slice(7)); route = 'vendor'; }
+  else if (!PAGES[route]) route = 'home';
   const s = Store.getSettings();
   const name = $('#storeName');
-  name.textContent = s.storeName || '尚未設定分店名稱（點⚙️設定）';
+  name.textContent = s.storeName || '未設定分店（點⚙️設定）';
   name.classList.toggle('empty', !s.storeName);
   document.title = (s.storeName ? s.storeName + '｜' : '') + '商品效期管理';
 
@@ -727,12 +761,12 @@ function render() {
     let cnt = '';
     if (k === 'watch' && nWatch) cnt = `<span class="cnt">${nWatch}</span>`;
     if (k === 'pending' && nPend) cnt = `<span class="cnt hot">${nPend}</span>`;
-    return `<a href="#${k}" class="${k === route ? 'active' : ''}">${p.label}${cnt}</a>`;
+    return `<a href="#${k}" class="${k === route || (k === 'vendors' && route === 'vendor') ? 'active' : ''}">${p.label}${cnt}</a>`;
   }).join('');
   const act = $('#nav a.active');
   if (act) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
-  PAGES[route].render();
+  if (route === 'vendor') renderVendorDetail(routeArg); else PAGES[route].render();
 }
 window.addEventListener('hashchange', () => {
   readConnectLink();
@@ -829,7 +863,7 @@ function renderScan() {
   const bs = Store.batchesOf(p.barcode).map(enrich).sort(byExpiry);
   app.innerHTML = `<h2>📷 PDA 掃描</h2>
     <div class="card"><div class="prod-head"><div class="pname">${esc(p.name)}</div>
-      <div class="pmeta"><span>廠商 <b>${esc(p.vendor) || '—'}</b></span><span>品號 <b>${esc(p.itemNo) || '—'}</b></span><span>條碼 <b class="mono">${esc(p.barcode)}</b></span></div></div></div>
+      <div class="pmeta"><span>廠商 <b>${vendorLink(p.vendor)}</b></span><span>品號 <b>${esc(p.itemNo) || '—'}</b></span><span>條碼 <b class="mono">${esc(p.barcode)}</b></span></div></div></div>
     <div class="card"><h3>➕ 新增效期批次</h3>
       <form id="batchForm" class="grid2 big" autocomplete="off">
         <div class="field"><label>數量</label><input name="qty" type="number" min="1" step="1" inputmode="numeric" placeholder="輸入數量後按 Enter" required></div>
@@ -894,7 +928,7 @@ function drawSearch() {
     shown.map(p => {
       const bs = Store.batchesOf(p.barcode).map(enrich).sort(byExpiry);
       return `<div class="result"><div class="rh"><div><b style="font-size:18px">${esc(p.name)}</b>
-        <div class="pmeta"><span>廠商 <b>${esc(p.vendor) || '—'}</b></span><span>品號 <b>${esc(p.itemNo) || '—'}</b></span><span>條碼 <b class="mono">${esc(p.barcode)}</b></span><span>共 <b>${bs.length}</b> 批、<b>${sumQty(bs)}</b> 件</span></div></div>
+        <div class="pmeta"><span>廠商 <b>${vendorLink(p.vendor)}</b></span><span>品號 <b>${esc(p.itemNo) || '—'}</b></span><span>條碼 <b class="mono">${esc(p.barcode)}</b></span><span>共 <b>${bs.length}</b> 批、<b>${sumQty(bs)}</b> 件</span></div></div>
         <div class="acts"><button class="btn sm primary" data-act="add-batch-for" data-code="${esc(p.barcode)}">＋ 新增批次</button>
         <button class="btn sm ghost" data-act="edit-product" data-id="${p.id}">編輯商品</button></div></div>
         ${batchTable(bs, { showProduct: false, actions: ['edit', 'delete', 'remove'], empty: '尚無效期批次' })}</div>`;
@@ -942,6 +976,7 @@ function openRemoveModal(batchId) {
   const syncSpecial = () => {
     const isSp = f.reason.value === '特殊原因';
     $('#specialWrap').hidden = !isSp;
+    $$('.chip', f).forEach(c => c.classList.toggle('on', $('input', c).checked));
     if (isSp) $('[name=reasonDetail]', f).focus();
   };
   $$('[name=reason]', f).forEach(r => r.addEventListener('change', syncSpecial));
@@ -996,10 +1031,136 @@ function drawRemoved() {
   $('#rmSum').textContent = `共 ${list.length} 筆、${sumQty(list)} 件`;
   $('#rmList').innerHTML = !list.length ? '<div class="empty">沒有符合的下架紀錄</div>' :
     `<table class="tbl"><thead><tr><th>下架日期</th><th>商品名</th><th>廠商</th><th>品號</th><th>條碼</th><th>數量</th><th>效期</th><th>原因</th><th>備註</th><th></th></tr></thead><tbody>
-    ${list.map(r => `<tr><td data-label="下架日期" class="mono">${r.date}</td><td data-label="商品名"><b>${esc(r.name)}</b></td><td data-label="廠商">${esc(r.vendor)}</td><td data-label="品號">${esc(r.itemNo)}</td>
+    ${list.map(r => `<tr><td data-label="下架日期" class="mono">${r.date}</td><td data-label="商品名"><b>${esc(r.name)}</b></td><td data-label="廠商">${vendorLink(r.vendor)}</td><td data-label="品號">${esc(r.itemNo)}</td>
       <td data-label="條碼" class="mono">${esc(r.barcode)}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td>
       <td data-label="原因">${badge('done')} ${esc(reasonText(r))}</td><td data-label="備註">${esc(r.note)}</td>
       <td class="acts-cell"><button class="btn sm ghost dt" data-act="del-removal" data-id="${r.id}">刪除紀錄</button></td></tr>`).join('')}</tbody></table>`;
+}
+
+/* ---------- 廠商分類 ---------- */
+const NO_VENDOR = '（未填廠商）';
+let vendorQ = '';
+let vendorTab = 'pend';
+const vendorKey = v => str(v) || NO_VENDOR;
+const vendorHref = v => '#vendor/' + encodeURIComponent(vendorKey(v));
+const vendorLink = v => `<a class="vlink" href="${vendorHref(v)}">${esc(vendorKey(v))}</a>`;
+const vendorNames = () => [...new Set(Store.listProducts().map(p => str(p.vendor)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+
+/** 彙整每個廠商的品項與批次狀況 */
+function vendorSummary() {
+  const map = new Map();
+  const get = v => {
+    const k = vendorKey(v);
+    if (!map.has(k)) map.set(k, { name: k, products: 0, pend: [], watch: [], ok: [], removedMonth: 0 });
+    return map.get(k);
+  };
+  Store.listProducts().forEach(p => get(p.vendor).products++);
+  allBatches().forEach(b => get(b.vendor)[b.status].push(b));
+  const month = today().slice(0, 7);
+  Store.listRemovals().forEach(r => { if (r.date.startsWith(month) && map.has(vendorKey(r.vendor))) map.get(vendorKey(r.vendor)).removedMonth++; });
+  return [...map.values()];
+}
+
+function renderVendors() {
+  $('#app').innerHTML = `<h2>🏢 廠商分類 <small>業務來訪時點廠商，就能看到該廠商所有品項的效期狀況</small></h2>
+    <div class="toolbar"><div class="field" style="flex:1;min-width:200px"><input id="vendorSearch" value="${esc(vendorQ)}" placeholder="搜尋廠商名稱…" autocomplete="off"></div></div>
+    <div id="vendorList"></div>`;
+  const box = $('#vendorSearch');
+  box.addEventListener('input', () => { vendorQ = box.value; drawVendors(); });
+  drawVendors();
+}
+function drawVendors() {
+  const q = vendorQ.trim().toLowerCase();
+  const list = vendorSummary().filter(v => !q || v.name.toLowerCase().includes(q))
+    .sort((a, b) => (a.name === NO_VENDOR) - (b.name === NO_VENDOR) || b.pend.length - a.pend.length || b.watch.length - a.watch.length || a.name.localeCompare(b.name, 'zh-Hant'));
+  $('#vendorList').innerHTML = !list.length ? `<div class="empty">${Store.listProducts().length ? '找不到符合的廠商' : '還沒有商品資料，請先建立商品主檔'}</div>` :
+    `<div class="vgrid">${list.map(v => `<a class="vcard ${v.pend.length ? 'has-pend' : v.watch.length ? 'has-watch' : ''}" href="${'#vendor/' + encodeURIComponent(v.name)}">
+      <div class="vname">${esc(v.name)}</div>
+      <div class="vmeta">${v.products} 項商品</div>
+      <div class="vstats">
+        <span class="badge pend">🔴 待處理 ${v.pend.length} 批${v.pend.length ? `／${sumQty(v.pend)} 件` : ''}</span>
+        <span class="badge watch">🟡 觀察 ${v.watch.length} 批${v.watch.length ? `／${sumQty(v.watch)} 件` : ''}</span>
+        <span class="badge ok">🟢 正常 ${v.ok.length} 批</span>
+        ${v.removedMonth ? `<span class="badge done">⚫ 本月下架 ${v.removedMonth} 筆</span>` : ''}
+      </div></a>`).join('')}</div>`;
+}
+
+function renderVendorDetail(name) {
+  const isNone = name === NO_VENDOR;
+  const match = v => vendorKey(v) === name;
+  const products = Store.listProducts().filter(p => match(p.vendor)).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+  const bs = allBatches().filter(b => match(b.vendor));
+  const pend = bs.filter(b => b.status === 'pend'), watch = bs.filter(b => b.status === 'watch'), ok = bs.filter(b => b.status === 'ok');
+  const rems = Store.listRemovals().filter(r => match(r.vendor)).sort((a, b) => b.date.localeCompare(a.date));
+  const tabs = [
+    ['pend', `🔴 待處理 ${pend.length}`], ['watch', `🟡 觀察 ${watch.length}`], ['ok', `🟢 正常 ${ok.length}`],
+    ['all', `全部批次 ${bs.length}`], ['items', `📦 品項清單 ${products.length}`], ['removed', `⚫ 下架紀錄 ${rems.length}`],
+  ];
+  if (!tabs.some(t => t[0] === vendorTab)) vendorTab = 'pend';
+  let body;
+  if (vendorTab === 'items') {
+    body = !products.length ? '<div class="empty">沒有商品</div>' :
+      `<table class="tbl"><thead><tr><th>商品名</th><th>品號</th><th>商品條碼</th><th>批次</th><th>最近效期</th><th>狀態</th><th></th></tr></thead><tbody>
+      ${products.map(p => {
+        const pb = bs.filter(b => b.barcode === p.barcode);
+        const first = pb[0];
+        return `<tr class="${first ? 'row-' + first.status : ''}"><td data-label="商品名"><b>${esc(p.name)}</b></td><td data-label="品號">${esc(p.itemNo)}</td>
+          <td data-label="商品條碼" class="mono">${esc(p.barcode)}</td><td data-label="批次">${pb.length ? `${pb.length} 批／${sumQty(pb)} 件` : '<span class="muted">無庫存批次</span>'}</td>
+          <td data-label="最近效期" class="mono">${first ? first.expiry : '—'}</td><td data-label="狀態">${first ? badge(first.status) : ''}</td>
+          <td class="acts-cell"><button class="btn sm ghost" data-act="edit-product" data-id="${p.id}">編輯</button></td></tr>`;
+      }).join('')}</tbody></table>`;
+  } else if (vendorTab === 'removed') {
+    body = !rems.length ? '<div class="empty">沒有下架紀錄</div>' :
+      `<table class="tbl"><thead><tr><th>下架日期</th><th>商品名</th><th>條碼</th><th>數量</th><th>效期</th><th>原因</th><th>備註</th></tr></thead><tbody>
+      ${rems.map(r => `<tr><td data-label="下架日期" class="mono">${r.date}</td><td data-label="商品名"><b>${esc(r.name)}</b></td><td data-label="條碼" class="mono">${esc(r.barcode)}</td>
+        <td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td><td data-label="原因">${esc(reasonText(r))}</td><td data-label="備註">${esc(r.note)}</td></tr>`).join('')}</tbody></table>
+      <p class="sum">共 ${rems.length} 筆、${sumQty(rems)} 件</p>`;
+  } else {
+    const list = { pend, watch, ok, all: bs }[vendorTab];
+    body = batchTable(list, { actions: ['edit', 'remove'], empty: '沒有符合的批次' }) + (list.length ? `<p class="sum">共 ${list.length} 批、${sumQty(list)} 件</p>` : '');
+  }
+  $('#app').innerHTML = `<div class="toolbar"><a class="btn ghost sm" href="#vendors" style="text-decoration:none">← 廠商列表</a></div>
+    <h2>🏢 ${esc(name)}</h2>
+    <div class="stats">
+      <div class="stat pend"><div class="lbl">🔴 待處理</div><div class="num">${pend.length}<small> 批</small></div><div class="det">共 ${sumQty(pend)} 件</div></div>
+      <div class="stat watch"><div class="lbl">🟡 觀察名單</div><div class="num">${watch.length}<small> 批</small></div><div class="det">共 ${sumQty(watch)} 件</div></div>
+      <div class="stat done"><div class="lbl">📦 商品品項</div><div class="num">${products.length}<small> 項</small></div><div class="det">正常 ${ok.length} 批｜已下架 ${rems.length} 筆</div></div>
+    </div>
+    <div class="toolbar">
+      <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${k === vendorTab ? 'on' : ''}" data-act="vendor-tab" data-tab="${k}">${l}</button>`).join('')}</div>
+      <span style="flex:1"></span>
+      ${isNone ? '' : `<button class="btn ghost sm" data-act="vendor-rename" data-name="${esc(name)}">✏️ 改廠商名稱</button>`}
+      <button class="btn primary sm" data-act="vendor-export" data-name="${esc(name)}">匯出此廠商 Excel</button>
+    </div>
+    <div class="card">${body}</div>`;
+}
+
+function exportVendor(name) {
+  if (!needXLSX()) return;
+  const match = v => vendorKey(v) === name;
+  const wb = XLSX.utils.book_new();
+  const bs = allBatches().filter(b => match(b.vendor)).sort((a, b) => ({ pend: 0, watch: 1, ok: 2 }[a.status] - { pend: 0, watch: 1, ok: 2 }[b.status]) || byExpiry(a, b));
+  addSheet(wb, batchRowsForExcel(bs), '效期批次', ['商品條碼', '商品名', '廠商', '品號', '數量', '效期', '剩餘天數', '狀態', '建立日期']);
+  const products = Store.listProducts().filter(p => match(p.vendor)).map(p => {
+    const pb = bs.filter(b => b.barcode === p.barcode);
+    return { 商品名: p.name, 品號: p.itemNo, 商品條碼: p.barcode, 批次數: pb.length, 總數量: sumQty(pb), 最近效期: pb.length ? pb.map(b => b.expiry).sort()[0] : '' };
+  });
+  addSheet(wb, products, '品項清單', ['商品名', '品號', '商品條碼', '批次數', '總數量', '最近效期']);
+  addSheet(wb, removalRowsForExcel(Store.listRemovals().filter(r => match(r.vendor)).sort((a, b) => b.date.localeCompare(a.date))), '下架紀錄', ['下架日期']);
+  XLSX.writeFile(wb, `廠商_${name.replace(/[\\/:*?"<>|（）]/g, '')}_${storeTag()}_${dateTag()}.xlsx`);
+}
+
+async function renameVendor(oldName) {
+  const nn = prompt(`把廠商「${oldName}」改成什麼名稱？\n（這個廠商的所有商品都會一起改；若輸入已存在的廠商名稱，等於合併成同一家）`, oldName);
+  if (nn == null) return;
+  const name = nn.trim();
+  if (!name || name === oldName) return;
+  const list = Store.listProducts().filter(p => p.vendor === oldName);
+  if (!confirm(`確定把 ${list.length} 項商品的廠商從「${oldName}」改成「${name}」？`)) return;
+  await Store.upsertProducts(list.map(p => ({ ...p, vendor: name })));
+  await Store.renameRemovalVendor(oldName, name);
+  toast(`已改名為「${name}」`);
+  location.hash = 'vendor/' + encodeURIComponent(name);
 }
 
 /* ---------- 商品主檔 ---------- */
@@ -1022,7 +1183,7 @@ function drawProducts() {
     `<p class="sum" style="margin:0 0 8px">共 ${list.length} 項${list.length > 300 ? '（只顯示前 300 項，請用搜尋縮小範圍）' : ''}</p>
     <table class="tbl"><thead><tr><th>廠商</th><th>商品名</th><th>品號</th><th>商品條碼</th><th>批次</th><th></th></tr></thead><tbody>
     ${shown.map(p => { const bs = Store.batchesOf(p.barcode); return `<tr>
-      <td data-label="廠商">${esc(p.vendor)}</td><td data-label="商品名"><b>${esc(p.name)}</b></td><td data-label="品號">${esc(p.itemNo)}</td>
+      <td data-label="廠商">${vendorLink(p.vendor)}</td><td data-label="商品名"><b>${esc(p.name)}</b></td><td data-label="品號">${esc(p.itemNo)}</td>
       <td data-label="商品條碼" class="mono">${esc(p.barcode)}</td><td data-label="批次">${bs.length ? `${bs.length} 批／${sumQty(bs)} 件` : '<span class="muted">—</span>'}</td>
       <td class="acts-cell"><button class="btn sm ghost" data-act="edit-product" data-id="${p.id}">編輯</button>
       <button class="btn sm ghost dt" data-act="del-product" data-id="${p.id}">刪除</button></td></tr>`; }).join('')}</tbody></table>`;
@@ -1124,7 +1285,7 @@ async function importProducts(file) {
     if (!rows || !rows.length) { alert('檔案裡沒有資料'); return; }
     if (!('商品條碼' in rows[0] || '條碼' in rows[0])) { alert('找不到「商品條碼」欄位，請使用範本格式（廠商、商品名、品號、商品條碼）'); return; }
     const mapped = rows.map(r => ({
-      vendor: r['廠商'], name: r['商品名'] ?? r['商品名稱'], itemNo: r['品號'], barcode: r['商品條碼'] ?? r['條碼'],
+      vendor: r['廠商'], name: (r['商品名'] != null ? r['商品名'] : r['商品名稱']), itemNo: r['品號'], barcode: (r['商品條碼'] != null ? r['商品條碼'] : r['條碼']),
     }));
     const res = await Store.upsertProducts(mapped);
     let msg = `匯入完成！\n\n新增：${res.added} 項\n更新：${res.updated} 項\n未變動：${res.same} 項`;
@@ -1227,6 +1388,26 @@ $('#fileProducts').addEventListener('change', e => { const f = e.target.files[0]
 $('#fileRestore').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); });
 
 /* ---------- 設定 ---------- */
+function applyKeyboardMode() {
+  const i = $('#scanInput');
+  if (Store.getSettings().noKeyboard) i.setAttribute('inputmode', 'none'); else i.removeAttribute('inputmode');
+}
+function bindScanTest() {
+  const t = $('#scanTest'), log = $('#scanLog');
+  let lines = [], t0 = 0;
+  const add = m => { lines.push(m); lines = lines.slice(-14); log.textContent = lines.join('\n'); log.scrollTop = 1e6; };
+  t.addEventListener('keydown', e => {
+    if (!t0) t0 = Date.now();
+    add(`按鍵 key=${e.key} keyCode=${e.keyCode}`);
+    if (e.key === 'Enter' || e.keyCode === 13) {
+      e.preventDefault();
+      add(`✔ 收到 Enter，條碼「${t.value}」（${Date.now() - t0} 毫秒）→ 掃描與自動送出都正常`);
+      t.value = ''; t0 = 0;
+    }
+  });
+  t.addEventListener('input', e => add(`輸入 type=${e.inputType || '?'} 內容=${t.value}`));
+  $('#kbOff').addEventListener('change', async e => { await Store.saveSettings({ noKeyboard: e.target.checked }); applyKeyboardMode(); toast(e.target.checked ? '掃描框不再跳出鍵盤' : '掃描框會跳出鍵盤'); });
+}
 let connectPrefill = null; // 從「裝置連線連結」帶入的設定
 
 function makeConnectLink() {
@@ -1239,7 +1420,7 @@ function readConnectLink() {
   try {
     const o = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(location.hash.slice(9))))));
     connectPrefill = { syncUrl: o.u || '', syncToken: o.k || '', storeName: o.s || '' };
-  } catch { alert('連線連結格式不正確'); }
+  } catch (e) { alert('連線連結格式不正確'); }
   history.replaceState(null, '', location.pathname + '#settings');
   return true;
 }
@@ -1286,6 +1467,13 @@ function renderSettings() {
         <p class="muted" style="font-size:13px;margin-bottom:0">第一次設定（只需老闆做一次）：請看 <a href="https://github.com/a74510662-prog/pet-expiry-manager/blob/main/雲端設定步驟.md" target="_blank" rel="noopener">雲端設定步驟</a>。</p>`}
     </div>
 
+    <div class="card"><h3>🔫 PDA 掃描器測試</h3>
+      <p style="margin-top:0">點一下下面的框，再按 PDA 的掃描鍵掃任一條碼，看網頁有沒有收到。</p>
+      <div class="field" style="margin:0"><input id="scanTest" class="mono" placeholder="點這裡後按掃描鍵" autocomplete="off"></div>
+      <pre id="scanLog">（等待掃描…）</pre>
+      <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="kbOff" ${s.noKeyboard ? 'checked' : ''}> 掃描框不跳出螢幕鍵盤（PDA 建議開啟）</label>
+      <p class="muted" style="font-size:12px;word-break:break-all;margin-bottom:0">瀏覽器：${esc(navigator.userAgent)}</p></div>
+
     <div class="card"><h3>資料</h3>
       <p>商品主檔 <b>${Store.listProducts().length}</b> 項｜效期批次 <b>${Store.listBatches().length}</b> 批｜下架紀錄 <b>${Store.listRemovals().length}</b> 筆</p>
       <p class="muted" style="font-size:14px">狀態規則：剩 181 天以上為正常；91～180 天為🟡觀察名單；90 天內（含已過期）為🔴待處理；手動下架後移入⚫已下架。</p>
@@ -1307,6 +1495,8 @@ function renderSettings() {
     }
     render();
   });
+
+  bindScanTest();
 
   const cf = $('#cloudForm');
   if (cf) cf.addEventListener('submit', async e => {
@@ -1365,6 +1555,9 @@ const ACTIONS = {
     await Store.deleteRemoval(r.id); toast('已刪除紀錄'); render();
   },
   'add-batch-for': el => handleScan(el.dataset.code),
+  'vendor-tab'(el) { vendorTab = el.dataset.tab; render(); },
+  'vendor-export': el => exportVendor(el.dataset.name),
+  'vendor-rename': el => renameVendor(el.dataset.name),
   'scan-cancel': () => { scanState = null; render(); focusScan(); },
   'export-all': () => exportAll(),
   'export-list': el => exportList(el.dataset.kind),
@@ -1397,6 +1590,26 @@ $('#scanForm').addEventListener('submit', e => {
   if (modalOpen()) return;
   handleScan($('#scanInput').value);
 });
+
+/* 掃描器沒有送 Enter 時的備援：字元在極短時間內湧入（或一次貼上整串）就視為掃描，停頓 300 毫秒後自動查詢 */
+(() => {
+  const inp = $('#scanInput');
+  let first = 0, lastLen = 0, timer = null;
+  inp.addEventListener('input', () => {
+    const v = inp.value, now = Date.now();
+    if (!v) { first = 0; lastLen = 0; return; }
+    if (!first || v.length <= 1) first = now;
+    const burst = v.length - lastLen >= 4;              // 一次進來好幾個字（貼上式輸出）
+    const fast = v.length >= 4 && (now - first) / (v.length - 1) < 35; // 平均每字 < 35 毫秒（人打不到）
+    lastLen = v.length;
+    clearTimeout(timer);
+    if (burst || fast) timer = setTimeout(() => {
+      if (inp.value && document.activeElement === inp && !modalOpen()) handleScan(inp.value.replace(/[\r\n]/g, ''));
+      first = 0; lastLen = 0;
+    }, 300);
+  });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(timer); first = 0; lastLen = 0; } });
+})();
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && modalOpen()) { closeModal(); return; }
@@ -1436,7 +1649,7 @@ Object.assign(ACTIONS, {
     const link = makeConnectLink();
     $('#linkBox').hidden = false;
     const inp = $('#linkInput'); inp.value = link; inp.select();
-    try { await navigator.clipboard.writeText(link); toast('已複製連線連結'); } catch { toast('請手動複製下方連結'); }
+    try { await navigator.clipboard.writeText(link); toast('已複製連線連結'); } catch (e) { toast('請手動複製下方連結'); }
   },
   async 'cloud-off'() {
     if (!confirm('確定停用雲端同步？\n這台裝置會改回本機模式（顯示原本的本機資料），雲端資料不會被刪除。')) return;
@@ -1472,6 +1685,7 @@ window.addEventListener('online', () => { if (Store.isCloud()) Store.sync(); });
 readConnectLink();
 Store.init();
 updateBadge(Store.getStatus());
+applyKeyboardMode();
 render();
 if (['home', 'scan'].includes(route)) focusScan();
 
