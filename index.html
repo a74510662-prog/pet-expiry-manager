@@ -1,0 +1,1137 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>寵物店商品效期管理</title>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
+<style>
+:root{
+  --bg:#f4f1ea;--card:#fff;--ink:#2a2723;--muted:#7a736a;--line:#e3ddd2;
+  --brand:#2f5d50;--brand-d:#244a40;--accent:#f5c542;
+  --watch:#b98a00;--watchbg:#fff4cf;--pend:#c93a25;--pendbg:#fde4df;
+  --done:#444;--donebg:#e9e9e9;--ok:#2f7a47;--okbg:#e2f2e6;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.5}
+button,input,select,textarea{font:inherit}
+.mono{font-family:Consolas,"Courier New",monospace;letter-spacing:.3px}
+.red{color:var(--pend)}
+.muted{color:var(--muted)}
+small{color:var(--muted);font-weight:400}
+
+/* 頁首 */
+.top{position:sticky;top:0;z-index:50;background:var(--brand);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+.top-row{display:flex;align-items:center;gap:12px;padding:8px 14px;flex-wrap:wrap;max-width:1200px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:8px;min-width:0;cursor:pointer}
+.logo{font-size:28px;line-height:1}
+.store{font-weight:700;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.store.empty{opacity:.75;font-weight:400;font-size:15px}
+.sub{font-size:12px;opacity:.8}
+.scanbar{flex:1;display:flex;gap:6px;min-width:240px}
+.scanbar input{flex:1;font-size:19px;padding:9px 12px;border:3px solid transparent;border-radius:10px;outline:none;min-width:0;background:#fff;color:var(--ink)}
+.scanbar input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(245,197,66,.3)}
+.scanbar button{border:0;border-radius:10px;background:var(--accent);color:#3a2d00;font-weight:700;padding:0 16px;cursor:pointer}
+nav{background:var(--brand-d)}
+.nav-in{display:flex;gap:2px;overflow-x:auto;padding:0 8px;scrollbar-width:none;max-width:1200px;margin:0 auto}
+.nav-in::-webkit-scrollbar{display:none}
+nav a{color:#cfe2db;text-decoration:none;padding:8px 12px;white-space:nowrap;font-size:15px;border-bottom:3px solid transparent}
+nav a.active{color:#fff;border-bottom-color:var(--accent);font-weight:700}
+nav a .cnt{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:10px;font-size:12px;background:rgba(255,255,255,.15);text-align:center}
+nav a .cnt.hot{background:var(--pend);color:#fff}
+
+main{max-width:1200px;margin:0 auto;padding:16px 14px 80px}
+h2{margin:4px 0 14px;font-size:22px}
+h3{margin:0 0 10px;font-size:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.card.hint{background:#eef5f2;border-color:#cfe2db}
+.card.warnbox{background:#fff8e6;border-color:#f0d78a}
+
+/* 數量卡片 */
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:14px}
+.stat{display:block;text-decoration:none;color:inherit;border-radius:12px;padding:14px 16px;border:1px solid var(--line);background:#fff;transition:transform .1s}
+.stat:hover{transform:translateY(-2px)}
+.stat .lbl{font-weight:700}
+.stat .num{font-size:38px;font-weight:800;line-height:1.1;margin:4px 0}
+.stat .num small{font-size:15px}
+.stat .det{font-size:13px;color:var(--muted)}
+.stat.watch{background:var(--watchbg);border-color:#f0d78a}.stat.watch .num{color:var(--watch)}
+.stat.pend{background:var(--pendbg);border-color:#f3b8ad}.stat.pend .num{color:var(--pend)}
+.stat.done{background:var(--donebg);border-color:#d0d0d0}.stat.done .num{color:var(--done)}
+
+.notice{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:#eef5f2;border:1px solid #cfe2db;margin-bottom:14px}
+.notice.warn{background:#fff4cf;border-color:#f0d78a}
+.notice .grow{flex:1;min-width:200px}
+
+/* 按鈕 */
+.btn{border:1px solid transparent;border-radius:8px;padding:8px 14px;cursor:pointer;background:#e8e3d9;color:var(--ink);font-weight:600;white-space:nowrap}
+.btn:hover{filter:brightness(.96)}
+.btn.primary{background:var(--brand);color:#fff}
+.btn.danger{background:var(--pend);color:#fff}
+.btn.ghost{background:transparent;border-color:var(--line)}
+.btn.ghost.dt{color:var(--pend)}
+.btn.sm{padding:4px 10px;font-size:14px}
+.btn.lg{padding:12px 20px;font-size:17px}
+.acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
+.toolbar .field{margin:0}
+
+/* 狀態標籤 */
+.badge{display:inline-block;padding:2px 9px;border-radius:20px;font-size:13px;font-weight:700;white-space:nowrap}
+.badge.ok{background:var(--okbg);color:var(--ok)}
+.badge.watch{background:var(--watchbg);color:var(--watch)}
+.badge.pend{background:var(--pendbg);color:var(--pend)}
+.badge.done{background:var(--donebg);color:var(--done)}
+
+/* 表格（窄螢幕自動變卡片） */
+.tbl{width:100%;border-collapse:collapse;font-size:15px}
+.tbl th{font-size:13px;color:var(--muted);font-weight:600;text-align:left;padding:6px 8px;border-bottom:2px solid var(--line);white-space:nowrap}
+.tbl td{padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tbl tr.row-pend td:first-child{box-shadow:inset 4px 0 0 var(--pend)}
+.tbl tr.row-watch td:first-child{box-shadow:inset 4px 0 0 #e8b10e}
+.tbl td.acts-cell{text-align:right;white-space:nowrap}
+.empty{padding:22px;text-align:center;color:var(--muted)}
+.sum{margin:8px 0 0;color:var(--muted);font-size:14px}
+
+/* 表單 */
+.field{margin-bottom:12px;display:flex;flex-direction:column;gap:4px}
+.field label{font-weight:600;font-size:14px}
+.field input,.field select,.field textarea{padding:9px 10px;border:1px solid #cfc8bb;border-radius:8px;background:#fff;width:100%}
+.field input:focus,.field select:focus,.field textarea:focus{outline:2px solid var(--brand);border-color:var(--brand)}
+.field textarea{min-height:64px;resize:vertical}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.grid2 .full{grid-column:1/-1}
+.big input{font-size:22px;padding:10px 12px}
+.datebox{display:flex;gap:6px}
+.datebox input[type=date]{width:46px;padding:9px 4px;flex:none;color:transparent}
+.datebox input[type=date]::-webkit-datetime-edit{display:none}
+.preview{font-size:14px;min-height:21px}
+.reasons{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:flex;align-items:center;gap:4px;border:1px solid #cfc8bb;border-radius:20px;padding:6px 12px;cursor:pointer;font-weight:600}
+.chip:has(input:checked){background:var(--brand);color:#fff;border-color:var(--brand)}
+.field .chip input{margin:0;width:auto;padding:0}
+
+.prod-head{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.prod-head .pname{font-size:22px;font-weight:800}
+.pmeta{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:14px}
+.pmeta b{color:var(--ink);font-weight:600}
+.result{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px;background:#fff}
+.result .rh{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
+.steps{margin:6px 0 0;padding-left:22px}
+.steps li{margin:3px 0}
+
+/* 彈窗、提示 */
+.modal-back{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-start;justify-content:center;z-index:100;padding:6vh 12px;overflow:auto}
+.modal-back.open{display:flex}
+.modal{background:#fff;border-radius:14px;max-width:560px;width:100%;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+.modal .pinfo{background:#f6f3ec;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:15px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(30px);opacity:0;background:#222;color:#fff;padding:12px 20px;border-radius:10px;z-index:200;transition:.25s;max-width:90vw;font-weight:600;pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast.err{background:var(--pend)}
+.toast.ok{background:var(--ok)}
+.file-hidden{display:none}
+.datacards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.datacards .card{margin:0;display:flex;flex-direction:column;gap:8px}
+.datacards .card p{margin:0;color:var(--muted);font-size:14px;flex:1}
+
+@media (max-width:720px){
+  body{font-size:15px}
+  .top-row{padding:6px 10px;gap:6px}
+  .brand .sub{display:none}
+  .store{font-size:16px;max-width:100%}
+  .scanbar{min-width:100%}
+  .scanbar input{font-size:18px;padding:8px 10px}
+  main{padding:12px 10px 70px}
+  h2{font-size:19px}
+  .stats{gap:6px}
+  .stat{padding:10px}
+  .stat .num{font-size:28px}
+  .stat .det{display:none}
+  .grid2{grid-template-columns:1fr}
+  .tbl thead{display:none}
+  .tbl,.tbl tbody,.tbl tr,.tbl td{display:block;width:100%}
+  .tbl tr{border:1px solid var(--line);border-radius:10px;margin-bottom:8px;padding:6px 10px;background:#fff}
+  .tbl tr.row-pend{border-left:5px solid var(--pend)}
+  .tbl tr.row-watch{border-left:5px solid #e8b10e}
+  .tbl tr td:first-child{box-shadow:none!important}
+  .tbl td{display:flex;justify-content:space-between;gap:10px;border:none;padding:3px 0;text-align:right}
+  .tbl td::before{content:attr(data-label);color:var(--muted);font-size:13px;flex-shrink:0;text-align:left}
+  .tbl td.acts-cell{justify-content:flex-end;padding-top:6px}
+  .tbl td.acts-cell::before{content:none}
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-row">
+    <div class="brand" onclick="location.hash='home'">
+      <span class="logo">🐾</span>
+      <div><div class="store" id="storeName"></div><div class="sub">商品效期管理</div></div>
+    </div>
+    <form class="scanbar" id="scanForm" autocomplete="off">
+      <input id="scanInput" placeholder="📷 掃描或輸入商品條碼後按 Enter" autocomplete="off" spellcheck="false">
+      <button type="submit">查詢</button>
+    </form>
+  </div>
+  <nav><div class="nav-in" id="nav"></div></nav>
+</header>
+
+<main id="app"></main>
+
+<div class="modal-back" id="modalBack"><div class="modal" id="modal"></div></div>
+<div class="toast" id="toast"></div>
+<input type="file" id="fileProducts" class="file-hidden" accept=".xlsx,.xls,.csv">
+<input type="file" id="fileRestore" class="file-hidden" accept=".xlsx,.xls">
+
+<script>
+'use strict';
+
+/* =====================================================================
+ *  常數與工具
+ * ===================================================================== */
+const REASONS = ['即期', '破包', '滯銷', '發霉', '特殊原因'];
+const WATCH_MAX = 180;   // 91～180 天：觀察名單
+const PEND_MAX = 90;     // 90 天內（含已過期）：待處理
+const STATUS = {
+  ok:    { label: '正常',     cls: 'ok',    icon: '🟢' },
+  watch: { label: '觀察名單', cls: 'watch', icon: '🟡' },
+  pend:  { label: '待處理',   cls: 'pend',  icon: '🔴' },
+  done:  { label: '已下架',   cls: 'done',  icon: '⚫' },
+};
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => ymd(new Date());
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const str = v => v == null ? '' : (v instanceof Date ? parseDate(v) || '' : String(v).trim());
+
+/** 把各種日期寫法轉成 YYYY-MM-DD，失敗回傳 null。
+ *  支援：2027-12-31、2027/12/31、2027.12.31、20271231、271231(YYMMDD)、116/12/31(民國)、Date 物件、Excel 日期序號 */
+function parseDate(v) {
+  if (v == null || v === '') return null;
+  let y, m, d;
+  if (v instanceof Date) {
+    if (isNaN(v)) return null;
+    const t = new Date(v.getTime() + 12 * 3600e3); // 修正 Excel 日期的時區誤差
+    return ymd(t);
+  }
+  if (typeof v === 'number') {
+    if (v > 20000 && v < 80000) { // Excel 序號
+      const t = new Date(Date.UTC(1899, 11, 30) + v * 864e5);
+      return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+    }
+    v = String(v);
+  }
+  const s = String(v).trim().replace(/\s+/g, '');
+  let mt;
+  if ((mt = s.match(/^(\d{4})[-\/.年](\d{1,2})[-\/.月](\d{1,2})日?$/))) [, y, m, d] = mt;
+  else if ((mt = s.match(/^(\d{4})(\d{2})(\d{2})$/))) [, y, m, d] = mt;
+  else if ((mt = s.match(/^(\d{2})(\d{2})(\d{2})$/))) { [, y, m, d] = mt; y = 2000 + +y; }
+  else if ((mt = s.match(/^(\d{2,3})[-\/.年](\d{1,2})[-\/.月](\d{1,2})日?$/))) { [, y, m, d] = mt; y = +y + 1911; }
+  else return null;
+  y = +y; m = +m; d = +d;
+  const t = new Date(y, m - 1, d);
+  if (t.getFullYear() !== y || t.getMonth() !== m - 1 || t.getDate() !== d) return null;
+  if (y < 2000 || y > 2100) return null;
+  return ymd(t);
+}
+function daysLeft(exp) {
+  const [y, m, d] = exp.split('-').map(Number);
+  const n = new Date();
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5);
+}
+const statusOf = days => days > WATCH_MAX ? 'ok' : days > PEND_MAX ? 'watch' : 'pend';
+const badge = key => `<span class="badge ${STATUS[key].cls}">${STATUS[key].icon} ${STATUS[key].label}</span>`;
+const daysText = days => days < 0 ? `<b class="red">已過期 ${-days} 天</b>` : days === 0 ? '<b class="red">今天到期</b>' : `剩 ${days} 天`;
+
+/* =====================================================================
+ *  Storage 層（所有資料存取集中在這裡）
+ *  ---------------------------------------------------------------------
+ *  目前用 LocalAdapter 存在瀏覽器 localStorage。
+ *  日後要改接 Google 試算表：寫一個有相同 read(table)/write(table, rows)
+ *  介面的 SheetsAdapter（例如呼叫 Apps Script Web App），再把下方
+ *  Store 的 adapter 換掉即可，畫面程式不用改。
+ *  資料表：products / batches / removals / settings
+ * ===================================================================== */
+const LocalAdapter = {
+  prefix: 'petExpiry.v1.',
+  async read(table) {
+    try { return JSON.parse(localStorage.getItem(this.prefix + table)); } catch { return null; }
+  },
+  async write(table, data) {
+    localStorage.setItem(this.prefix + table, JSON.stringify(data));
+  },
+};
+
+const Store = (() => {
+  const adapter = LocalAdapter;
+  const db = { products: [], batches: [], removals: [], settings: {} };
+  const persist = (...tables) => Promise.all(tables.map(t => adapter.write(t, db[t])));
+  const fail = msg => { throw new Error(msg); };
+  const cleanProduct = p => ({
+    vendor: str(p.vendor), name: str(p.name), itemNo: str(p.itemNo), barcode: str(p.barcode),
+  });
+
+  return {
+    async init() {
+      for (const t of Object.keys(db)) {
+        const v = await adapter.read(t);
+        if (v) db[t] = v;
+      }
+    },
+
+    /* ---- 設定 ---- */
+    getSettings: () => ({ ...db.settings }),
+    async saveSettings(patch) { Object.assign(db.settings, patch); await persist('settings'); },
+
+    /* ---- 商品主檔 ---- */
+    listProducts: () => db.products.slice(),
+    getProduct: id => db.products.find(p => p.id === id) || null,
+    findProductByBarcode: code => db.products.find(p => p.barcode === String(code).trim()) || null,
+    async addProduct(input) {
+      const p = cleanProduct(input);
+      if (!p.barcode) fail('請輸入商品條碼');
+      if (!p.name) fail('請輸入商品名');
+      if (this.findProductByBarcode(p.barcode)) fail(`條碼 ${p.barcode} 已經存在，不可重複`);
+      const rec = { id: uid(), ...p, createdAt: today() };
+      db.products.push(rec);
+      await persist('products');
+      return rec;
+    },
+    async updateProduct(id, input) {
+      const rec = this.getProduct(id) || fail('找不到這個商品');
+      const p = cleanProduct(input);
+      if (!p.barcode) fail('請輸入商品條碼');
+      if (!p.name) fail('請輸入商品名');
+      const dup = this.findProductByBarcode(p.barcode);
+      if (dup && dup.id !== id) fail(`條碼 ${p.barcode} 已被「${dup.name}」使用`);
+      if (rec.barcode !== p.barcode) db.batches.forEach(b => { if (b.barcode === rec.barcode) b.barcode = p.barcode; });
+      Object.assign(rec, p);
+      await persist('products', 'batches');
+      return rec;
+    },
+    async deleteProduct(id) {
+      const rec = this.getProduct(id) || fail('找不到這個商品');
+      db.products = db.products.filter(p => p.id !== id);
+      db.batches = db.batches.filter(b => b.barcode !== rec.barcode);
+      await persist('products', 'batches');
+    },
+    /** 批次匯入主檔：條碼已存在就更新，不存在就新增 */
+    async upsertProducts(rows) {
+      const r = { added: 0, updated: 0, same: 0, skipped: [], dupInFile: [] };
+      const seen = new Set();
+      rows.forEach((row, i) => {
+        const p = cleanProduct(row);
+        const line = i + 2; // Excel 列號（第 1 列是標題）
+        if (!p.barcode && !p.name && !p.vendor && !p.itemNo) return;
+        if (!p.barcode || !p.name) { r.skipped.push(`第 ${line} 列（缺${!p.barcode ? '條碼' : '商品名'}）`); return; }
+        if (seen.has(p.barcode)) { r.dupInFile.push(`第 ${line} 列（${p.barcode}）`); return; }
+        seen.add(p.barcode);
+        const ex = this.findProductByBarcode(p.barcode);
+        if (ex) {
+          if (ex.vendor === p.vendor && ex.name === p.name && ex.itemNo === p.itemNo) r.same++;
+          else { Object.assign(ex, p); r.updated++; }
+        } else {
+          db.products.push({ id: uid(), ...p, createdAt: today() });
+          r.added++;
+        }
+      });
+      await persist('products');
+      return r;
+    },
+
+    /* ---- 效期批次 ---- */
+    listBatches: () => db.batches.slice(),
+    getBatch: id => db.batches.find(b => b.id === id) || null,
+    batchesOf: code => db.batches.filter(b => b.barcode === code),
+    async addBatch({ barcode, qty, expiry }) {
+      if (!this.findProductByBarcode(barcode)) fail('商品尚未建檔');
+      qty = Number(qty);
+      if (!Number.isInteger(qty) || qty <= 0) fail('數量必須是大於 0 的整數');
+      const exp = parseDate(expiry) || fail('效期格式不正確');
+      const rec = { id: uid(), barcode: String(barcode).trim(), qty, expiry: exp, createdAt: today() };
+      db.batches.push(rec);
+      await persist('batches');
+      return rec;
+    },
+    async updateBatch(id, { qty, expiry }) {
+      const rec = this.getBatch(id) || fail('找不到這個批次');
+      qty = Number(qty);
+      if (!Number.isInteger(qty) || qty <= 0) fail('數量必須是大於 0 的整數');
+      rec.expiry = parseDate(expiry) || fail('效期格式不正確');
+      rec.qty = qty;
+      await persist('batches');
+      return rec;
+    },
+    async deleteBatch(id) {
+      db.batches = db.batches.filter(b => b.id !== id);
+      await persist('batches');
+    },
+
+    /* ---- 下架 ---- */
+    listRemovals: () => db.removals.slice(),
+    /** 下架（可部分下架）：寫入下架紀錄並扣掉批次數量，數量歸零就移除批次 */
+    async removeBatch(batchId, { qty, reason, reasonDetail, note, date }) {
+      const b = this.getBatch(batchId) || fail('找不到這個批次');
+      qty = Number(qty);
+      if (!Number.isInteger(qty) || qty <= 0) fail('下架數量必須是大於 0 的整數');
+      if (qty > b.qty) fail(`下架數量不可超過現有數量 ${b.qty}`);
+      if (!REASONS.includes(reason)) fail('請選擇下架原因');
+      if (reason === '特殊原因' && !str(reasonDetail)) fail('請填寫特殊原因');
+      const p = this.findProductByBarcode(b.barcode) || {};
+      const rec = {
+        id: uid(), barcode: b.barcode, vendor: p.vendor || '', name: p.name || '', itemNo: p.itemNo || '',
+        qty, expiry: b.expiry, date: parseDate(date) || today(),
+        reason, reasonDetail: reason === '特殊原因' ? str(reasonDetail) : '', note: str(note), createdAt: today(),
+      };
+      db.removals.push(rec);
+      b.qty -= qty;
+      if (b.qty <= 0) db.batches = db.batches.filter(x => x.id !== b.id);
+      await persist('removals', 'batches');
+      return rec;
+    },
+    async deleteRemoval(id) {
+      db.removals = db.removals.filter(r => r.id !== id);
+      await persist('removals');
+    },
+
+    /* ---- 備份 / 還原 ---- */
+    exportAll: () => JSON.parse(JSON.stringify(db)),
+    async replaceAll({ products, batches, removals }) {
+      db.products = products.map(p => ({ id: uid(), createdAt: today(), ...p }));
+      db.batches = batches.map(b => ({ id: uid(), ...b }));
+      db.removals = removals.map(r => ({ id: uid(), ...r }));
+      await persist('products', 'batches', 'removals');
+    },
+    async clearAll() {
+      db.products = []; db.batches = []; db.removals = [];
+      await persist('products', 'batches', 'removals');
+    },
+  };
+})();
+
+/* =====================================================================
+ *  共用畫面元件
+ * ===================================================================== */
+function enrich(b) {
+  const p = Store.findProductByBarcode(b.barcode) || {};
+  const days = daysLeft(b.expiry);
+  return { ...b, name: p.name || '（未建檔）', vendor: p.vendor || '', itemNo: p.itemNo || '', days, status: statusOf(days) };
+}
+const byExpiry = (a, b) => a.expiry.localeCompare(b.expiry) || a.name.localeCompare(b.name, 'zh-Hant');
+const allBatches = () => Store.listBatches().map(enrich).sort(byExpiry);
+
+function batchTable(list, { actions = ['remove'], showProduct = true, empty = '目前沒有資料' } = {}) {
+  if (!list.length) return `<div class="empty">${empty}</div>`;
+  const head = `${showProduct ? '<th>商品名</th><th>廠商</th><th>品號</th><th>條碼</th>' : ''}<th>數量</th><th>效期</th><th>剩餘天數</th><th>狀態</th><th>建立日期</th><th></th>`;
+  const rows = list.map(b => `<tr class="row-${b.status}">
+    ${showProduct ? `<td data-label="商品名"><b>${esc(b.name)}</b></td><td data-label="廠商">${esc(b.vendor)}</td><td data-label="品號">${esc(b.itemNo)}</td><td data-label="條碼" class="mono">${esc(b.barcode)}</td>` : ''}
+    <td data-label="數量"><b>${b.qty}</b></td>
+    <td data-label="效期" class="mono">${b.expiry}</td>
+    <td data-label="剩餘天數">${daysText(b.days)}</td>
+    <td data-label="狀態">${badge(b.status)}</td>
+    <td data-label="建立日期" class="mono">${b.createdAt}</td>
+    <td class="acts-cell">
+      ${actions.includes('edit') ? `<button class="btn sm ghost" data-act="edit-batch" data-id="${b.id}">編輯</button>` : ''}
+      ${actions.includes('delete') ? `<button class="btn sm ghost dt" data-act="del-batch" data-id="${b.id}">刪除</button>` : ''}
+      ${actions.includes('remove') ? `<button class="btn sm danger" data-act="remove" data-id="${b.id}">下架</button>` : ''}
+    </td></tr>`).join('');
+  return `<table class="tbl"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+const sumQty = list => list.reduce((s, x) => s + x.qty, 0);
+const reasonText = r => r.reason === '特殊原因' && r.reasonDetail ? `特殊原因：${r.reasonDetail}` : r.reason;
+
+function productFields(p = {}) {
+  return `<div class="grid2">
+    <div class="field"><label>廠商</label><input name="vendor" value="${esc(p.vendor)}"></div>
+    <div class="field"><label>商品名 *</label><input name="name" value="${esc(p.name)}" required></div>
+    <div class="field"><label>品號</label><input name="itemNo" value="${esc(p.itemNo)}"></div>
+    <div class="field"><label>商品條碼 *（不可重複）</label><input name="barcode" class="mono" value="${esc(p.barcode)}" required></div>
+  </div>`;
+}
+const formData = form => Object.fromEntries(new FormData(form).entries());
+
+/** 效期輸入框＋日曆按鈕＋即時預覽 */
+function expiryField(name = 'expiry', value = '') {
+  return `<div class="field"><label>效期 <small>可輸入 20271231、2027/12/31</small></label>
+    <div class="datebox"><input name="${name}" class="mono" inputmode="numeric" autocomplete="off" value="${esc(value)}" placeholder="例：20271231" required>
+    <input type="date" tabindex="-1" title="用日曆選擇" data-picker="${name}"></div>
+    <div class="preview" data-preview="${name}"></div></div>`;
+}
+function bindExpiry(root, name = 'expiry') {
+  const inp = $(`[name="${name}"]`, root), pick = $(`[data-picker="${name}"]`, root), pv = $(`[data-preview="${name}"]`, root);
+  const update = () => {
+    const v = inp.value.trim();
+    if (!v) { pv.innerHTML = ''; return; }
+    const d = parseDate(v);
+    if (!d) { pv.innerHTML = '<span class="red">⚠ 日期格式看不懂</span>'; return; }
+    const days = daysLeft(d);
+    pv.innerHTML = `→ ${d}（${daysText(days)}）${badge(statusOf(days))}`;
+  };
+  inp.addEventListener('input', update);
+  pick.addEventListener('change', () => { if (pick.value) { inp.value = pick.value; update(); inp.focus(); } });
+  update();
+}
+
+/* ---- 彈窗 / 提示 ---- */
+function openModal(html) {
+  $('#modal').innerHTML = html;
+  $('#modalBack').classList.add('open');
+  const f = $('#modal input:not([type=radio]):not([type=hidden]):not([type=date]), #modal textarea');
+  setTimeout(() => f && f.focus(), 30);
+}
+function closeModal() {
+  $('#modalBack').classList.remove('open');
+  $('#modal').innerHTML = '';
+  if (['home', 'scan', 'pending', 'watch'].includes(route)) focusScan();
+}
+const modalOpen = () => $('#modalBack').classList.contains('open');
+$('#modalBack').addEventListener('click', e => { if (e.target.id === 'modalBack' || e.target.closest('[data-close]')) closeModal(); });
+
+let toastTimer;
+function toast(msg, type = 'ok') {
+  const t = $('#toast');
+  t.textContent = msg; t.className = `toast show ${type}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.className = 'toast', 2600);
+}
+function focusScan() {
+  const i = $('#scanInput');
+  i.value = '';
+  setTimeout(() => i.focus(), 0);
+}
+
+/* =====================================================================
+ *  頁面
+ * ===================================================================== */
+let route = 'home';
+let scanState = null;      // { barcode, focus }
+let searchQ = '';
+let productQ = '';
+const removedFilter = { from: '', to: '', reason: '', q: '' };
+
+const PAGES = {
+  home:     { label: '🏠 首頁',      render: renderHome },
+  scan:     { label: '📷 掃描',      render: renderScan },
+  search:   { label: '🔍 商品查詢',  render: renderSearch },
+  watch:    { label: '🟡 觀察名單',  render: renderWatch },
+  pending:  { label: '🔴 待處理',    render: renderPending },
+  removed:  { label: '⚫ 已下架',    render: renderRemoved },
+  products: { label: '📦 商品主檔',  render: renderProducts },
+  data:     { label: '📊 Excel',     render: renderData },
+  settings: { label: '⚙️ 設定',      render: renderSettings },
+};
+
+function render() {
+  route = location.hash.slice(1) || 'home';
+  if (!PAGES[route]) route = 'home';
+  const s = Store.getSettings();
+  const name = $('#storeName');
+  name.textContent = s.storeName || '尚未設定分店名稱（點⚙️設定）';
+  name.classList.toggle('empty', !s.storeName);
+  document.title = (s.storeName ? s.storeName + '｜' : '') + '商品效期管理';
+
+  const bs = allBatches();
+  const nWatch = bs.filter(b => b.status === 'watch').length;
+  const nPend = bs.filter(b => b.status === 'pend').length;
+  $('#nav').innerHTML = Object.entries(PAGES).map(([k, p]) => {
+    let cnt = '';
+    if (k === 'watch' && nWatch) cnt = `<span class="cnt">${nWatch}</span>`;
+    if (k === 'pending' && nPend) cnt = `<span class="cnt hot">${nPend}</span>`;
+    return `<a href="#${k}" class="${k === route ? 'active' : ''}">${p.label}${cnt}</a>`;
+  }).join('');
+  const act = $('#nav a.active');
+  if (act) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+  PAGES[route].render();
+}
+window.addEventListener('hashchange', () => {
+  const pendingFocus = scanState && scanState.focus; // 剛掃到條碼時，焦點交給表單
+  render();
+  if (['home', 'scan'].includes(route) && !pendingFocus) focusScan();
+});
+
+/* ---------- 首頁儀表板 ---------- */
+function renderHome() {
+  const bs = allBatches();
+  const watch = bs.filter(b => b.status === 'watch');
+  const pend = bs.filter(b => b.status === 'pend');
+  const expired = pend.filter(b => b.days < 0);
+  const rems = Store.listRemovals();
+  const month = today().slice(0, 7);
+  const remMonth = rems.filter(r => r.date.startsWith(month));
+  const s = Store.getSettings();
+
+  let backupMsg, warn = true;
+  if (!s.lastBackup) backupMsg = '⚠️ 尚未備份過！';
+  else {
+    const d = Math.floor((Date.now() - new Date(s.lastBackup).getTime()) / 864e5);
+    const when = new Date(s.lastBackup);
+    backupMsg = `上次備份：<b>${ymd(when)} ${pad(when.getHours())}:${pad(when.getMinutes())}</b>（${d === 0 ? '今天' : d + ' 天前'}）`;
+    warn = d >= 7;
+    if (warn) backupMsg = '⚠️ ' + backupMsg + '，已超過一週';
+  }
+
+  $('#app').innerHTML = `
+    <div class="notice ${warn ? 'warn' : ''}">
+      <div class="grow">💾 資料只存在<b>這台電腦的瀏覽器</b>裡（清除瀏覽器資料或換電腦就會不見），建議<b>每週匯出備份</b>。<br>${backupMsg}</div>
+      <button class="btn primary" data-act="export-all">立即匯出備份</button>
+    </div>
+    <div class="stats">
+      <a class="stat watch" href="#watch"><div class="lbl">🟡 觀察名單</div><div class="num">${watch.length}<small> 批</small></div><div class="det">91～180 天｜共 ${sumQty(watch)} 件</div></a>
+      <a class="stat pend" href="#pending"><div class="lbl">🔴 待處理</div><div class="num">${pend.length}<small> 批</small></div><div class="det">90 天內｜共 ${sumQty(pend)} 件${expired.length ? `｜已過期 ${expired.length} 批` : ''}</div></a>
+      <a class="stat done" href="#removed"><div class="lbl">⚫ 已下架</div><div class="num">${rems.length}<small> 筆</small></div><div class="det">本月 ${remMonth.length} 筆｜共 ${sumQty(remMonth)} 件</div></a>
+    </div>
+    <div class="card">
+      <h3>🔴 今日待處理清單 <small>（效期 90 天內含已過期，等待廠商退貨｜${pend.length} 批、${sumQty(pend)} 件）</small></h3>
+      ${batchTable(pend, { empty: '🎉 目前沒有待處理的商品' })}
+    </div>`;
+}
+
+/* ---------- PDA 掃描 ---------- */
+function handleScan(code) {
+  code = String(code).trim();
+  if (!code) return;
+  scanState = { barcode: code, focus: true };
+  if (route !== 'scan') location.hash = 'scan';
+  else render();
+  $('#scanInput').value = '';
+}
+
+function renderScan() {
+  const app = $('#app');
+  if (!scanState) {
+    const todays = Store.listBatches().filter(b => b.createdAt === today()).map(enrich).reverse();
+    app.innerHTML = `<h2>📷 PDA 掃描</h2>
+      <div class="card hint"><b>使用方式</b>
+        <ol class="steps"><li>用 PDA 掃描商品條碼（游標會自動停在最上方的掃描框）</li>
+        <li>找到商品 → 輸入<b>數量</b>按 Enter → 輸入<b>效期</b>按 Enter，就完成新增</li>
+        <li>找不到商品 → 先填建檔表單（條碼已自動帶入），存檔後接著填數量與效期</li>
+        <li>完成後游標會回到掃描框，可以直接掃下一個</li></ol></div>
+      <div class="card"><h3>今天新增的批次（${todays.length} 批、${sumQty(todays)} 件）</h3>${batchTable(todays, { actions: ['edit', 'delete'], empty: '今天還沒有新增批次' })}</div>`;
+    return;
+  }
+
+  const p = Store.findProductByBarcode(scanState.barcode);
+  if (!p) {
+    app.innerHTML = `<h2>📷 PDA 掃描</h2>
+      <div class="card warnbox"><h3>🆕 查無此條碼：<span class="mono">${esc(scanState.barcode)}</span></h3>
+        <p class="muted" style="margin-top:0">請先建立商品資料，存檔後接著輸入數量與效期。</p>
+        <form id="newProdForm">${productFields({ barcode: scanState.barcode })}
+          <div class="acts"><button type="button" class="btn ghost" data-act="scan-cancel">取消</button>
+          <button class="btn primary lg">建檔並繼續 ➜</button></div></form></div>`;
+    const f = $('#newProdForm');
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      try {
+        const np = await Store.addProduct(formData(f));
+        toast(`已建檔：${np.name}`);
+        scanState = { barcode: np.barcode, focus: true };
+        render();
+      } catch (err) { alert(err.message); }
+    });
+    if (scanState.focus) { scanState.focus = false; setTimeout(() => $('[name=vendor]', f).focus(), 0); }
+    return;
+  }
+
+  const bs = Store.batchesOf(p.barcode).map(enrich).sort(byExpiry);
+  app.innerHTML = `<h2>📷 PDA 掃描</h2>
+    <div class="card"><div class="prod-head"><div class="pname">${esc(p.name)}</div>
+      <div class="pmeta"><span>廠商 <b>${esc(p.vendor) || '—'}</b></span><span>品號 <b>${esc(p.itemNo) || '—'}</b></span><span>條碼 <b class="mono">${esc(p.barcode)}</b></span></div></div></div>
+    <div class="card"><h3>➕ 新增效期批次</h3>
+      <form id="batchForm" class="grid2 big" autocomplete="off">
+        <div class="field"><label>數量</label><input name="qty" type="number" min="1" step="1" inputmode="numeric" placeholder="輸入數量後按 Enter" required></div>
+        ${expiryField()}
+        <div class="acts full"><button type="button" class="btn ghost" data-act="scan-cancel">取消</button>
+          <button class="btn primary lg">新增批次（Enter）</button></div>
+      </form></div>
+    <div class="card"><h3>此商品現有批次（${bs.length} 批、${sumQty(bs)} 件）</h3>
+      ${batchTable(bs, { showProduct: false, actions: ['edit', 'delete', 'remove'], empty: '尚無批次' })}</div>`;
+
+  const f = $('#batchForm');
+  bindExpiry(f);
+  $('[name=qty]', f).addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); $('[name=expiry]', f).focus(); }
+  });
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = formData(f);
+    const exp = parseDate(d.expiry);
+    if (!exp) { alert('效期格式不正確，請輸入例如 20271231 或 2027/12/31'); $('[name=expiry]', f).focus(); return; }
+    try {
+      const same = Store.batchesOf(p.barcode).find(b => b.expiry === exp);
+      if (same) {
+        if (!confirm(`這個商品已有相同效期（${exp}）的批次，數量 ${same.qty}。\n\n按「確定」合併數量為 ${same.qty + Number(d.qty)}\n按「取消」則不新增`)) return;
+        await Store.updateBatch(same.id, { qty: same.qty + Number(d.qty), expiry: exp });
+        toast(`已合併：${p.name} 共 ${same.qty} 件（${exp}）`);
+      } else {
+        await Store.addBatch({ barcode: p.barcode, qty: d.qty, expiry: exp });
+        toast(`✔ 已新增：${p.name} ×${d.qty}（${exp}）`);
+      }
+      render();
+      focusScan();
+    } catch (err) { alert(err.message); }
+  });
+  if (scanState.focus) { scanState.focus = false; setTimeout(() => $('[name=qty]', f).focus(), 0); }
+}
+
+/* ---------- 商品查詢 ---------- */
+function renderSearch() {
+  $('#app').innerHTML = `<h2>🔍 商品查詢</h2>
+    <div class="card"><div class="field" style="margin:0"><label>依條碼、商品名、品號、廠商搜尋</label>
+    <input id="searchBox" value="${esc(searchQ)}" placeholder="輸入關鍵字…" autocomplete="off"></div></div>
+    <div id="searchResult"></div>`;
+  const box = $('#searchBox');
+  box.addEventListener('input', () => { searchQ = box.value; drawSearch(); });
+  drawSearch();
+  setTimeout(() => { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }, 0);
+}
+function matchProduct(p, q) {
+  q = q.trim().toLowerCase();
+  if (!q) return true;
+  return [p.barcode, p.name, p.itemNo, p.vendor].some(v => String(v || '').toLowerCase().includes(q));
+}
+function drawSearch() {
+  const el = $('#searchResult');
+  if (!el) return;
+  const q = searchQ.trim();
+  if (!q) { el.innerHTML = '<div class="empty">請輸入關鍵字搜尋（也可以直接用上方掃描框掃條碼）</div>'; return; }
+  const list = Store.listProducts().filter(p => matchProduct(p, q));
+  const shown = list.slice(0, 50);
+  el.innerHTML = (list.length ? `<p class="sum">找到 ${list.length} 項商品${list.length > 50 ? '（只顯示前 50 項，請輸入更精確的關鍵字）' : ''}</p>` : '<div class="empty">找不到符合的商品</div>') +
+    shown.map(p => {
+      const bs = Store.batchesOf(p.barcode).map(enrich).sort(byExpiry);
+      return `<div class="result"><div class="rh"><div><b style="font-size:18px">${esc(p.name)}</b>
+        <div class="pmeta"><span>廠商 <b>${esc(p.vendor) || '—'}</b></span><span>品號 <b>${esc(p.itemNo) || '—'}</b></span><span>條碼 <b class="mono">${esc(p.barcode)}</b></span><span>共 <b>${bs.length}</b> 批、<b>${sumQty(bs)}</b> 件</span></div></div>
+        <div class="acts"><button class="btn sm primary" data-act="add-batch-for" data-code="${esc(p.barcode)}">＋ 新增批次</button>
+        <button class="btn sm ghost" data-act="edit-product" data-id="${p.id}">編輯商品</button></div></div>
+        ${batchTable(bs, { showProduct: false, actions: ['edit', 'delete', 'remove'], empty: '尚無效期批次' })}</div>`;
+    }).join('');
+}
+
+/* ---------- 觀察名單 / 待處理 ---------- */
+function renderWatch() {
+  const list = allBatches().filter(b => b.status === 'watch');
+  $('#app').innerHTML = `<h2>🟡 觀察名單 <small>效期剩 91～180 天，依效期排序</small></h2>
+    <div class="toolbar"><span class="muted">共 ${list.length} 批、${sumQty(list)} 件</span><span style="flex:1"></span>
+    <button class="btn ghost" data-act="export-list" data-kind="watch">匯出 Excel</button></div>
+    <div class="card">${batchTable(list, { actions: ['edit', 'remove'], empty: '目前沒有觀察中的商品' })}</div>`;
+}
+function renderPending() {
+  const list = allBatches().filter(b => b.status === 'pend');
+  const exp = list.filter(b => b.days < 0);
+  $('#app').innerHTML = `<h2>🔴 待處理 <small>效期 90 天內（含已過期），等待廠商退貨</small></h2>
+    <div class="toolbar"><span class="muted">共 ${list.length} 批、${sumQty(list)} 件${exp.length ? `，<b class="red">其中已過期 ${exp.length} 批</b>` : ''}</span><span style="flex:1"></span>
+    <button class="btn ghost" data-act="export-list" data-kind="pend">匯出 Excel（給廠商退貨用）</button></div>
+    <div class="card">${batchTable(list, { actions: ['edit', 'remove'], empty: '🎉 目前沒有待處理的商品' })}</div>`;
+}
+
+/* ---------- 下架 ---------- */
+function openRemoveModal(batchId) {
+  const raw = Store.getBatch(batchId);
+  if (!raw) return;
+  const b = enrich(raw);
+  openModal(`<h3>⚫ 下架商品</h3>
+    <div class="pinfo"><b>${esc(b.name)}</b><br><span class="muted">廠商 ${esc(b.vendor) || '—'}｜品號 ${esc(b.itemNo) || '—'}｜條碼 <span class="mono">${esc(b.barcode)}</span></span><br>
+    效期 <b class="mono">${b.expiry}</b>（${daysText(b.days)}）｜現有數量 <b>${b.qty}</b></div>
+    <form id="rmForm" autocomplete="off">
+      <div class="field"><label>下架原因 *</label><div class="reasons">
+        ${REASONS.map(r => `<label class="chip"><input type="radio" name="reason" value="${r}" ${r === '即期' && b.status === 'pend' ? 'checked' : ''}>${r}</label>`).join('')}
+      </div></div>
+      <div class="field" id="specialWrap" hidden><label>特殊原因說明 *</label><input name="reasonDetail" placeholder="請說明原因"></div>
+      <div class="grid2">
+        <div class="field"><label>下架數量（最多 ${b.qty}）</label><input name="qty" type="number" min="1" max="${b.qty}" step="1" value="${b.qty}" required></div>
+        <div class="field"><label>下架日期</label><input name="date" type="date" value="${today()}" required></div>
+      </div>
+      <div class="field"><label>備註</label><textarea name="note" placeholder="選填"></textarea></div>
+      <div class="acts"><button type="button" class="btn ghost" data-close>取消</button><button class="btn danger lg">確認下架</button></div>
+    </form>`);
+  const f = $('#rmForm');
+  const syncSpecial = () => {
+    const isSp = f.reason.value === '特殊原因';
+    $('#specialWrap').hidden = !isSp;
+    if (isSp) $('[name=reasonDetail]', f).focus();
+  };
+  $$('[name=reason]', f).forEach(r => r.addEventListener('change', syncSpecial));
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = formData(f);
+    if (!d.reason) { alert('請選擇下架原因'); return; }
+    if (d.reason === '特殊原因' && !d.reasonDetail.trim()) { alert('請填寫特殊原因說明'); $('[name=reasonDetail]', f).focus(); return; }
+    const q = Number(d.qty);
+    if (!Number.isInteger(q) || q <= 0 || q > b.qty) { alert(`下架數量請輸入 1～${b.qty}`); return; }
+    const rText = d.reason === '特殊原因' ? `特殊原因：${d.reasonDetail.trim()}` : d.reason;
+    if (!confirm(`確定要下架嗎？\n\n商品：${b.name}\n效期：${b.expiry}\n下架數量：${q}${q < b.qty ? `（部分下架，剩 ${b.qty - q} 件留在清單）` : '（全部下架）'}\n原因：${rText}`)) return;
+    try {
+      await Store.removeBatch(b.id, d);
+      toast(`已下架：${b.name} ×${q}`);
+      closeModal();
+      render();
+    } catch (err) { alert(err.message); }
+  });
+}
+
+function filteredRemovals() {
+  const { from, to, reason, q } = removedFilter;
+  const kw = q.trim().toLowerCase();
+  return Store.listRemovals().filter(r =>
+    (!from || r.date >= from) && (!to || r.date <= to) && (!reason || r.reason === reason) &&
+    (!kw || [r.barcode, r.name, r.itemNo, r.vendor, r.note, r.reasonDetail].some(v => String(v || '').toLowerCase().includes(kw)))
+  ).sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name, 'zh-Hant'));
+}
+function renderRemoved() {
+  const f = removedFilter;
+  $('#app').innerHTML = `<h2>⚫ 已下架名單與紀錄</h2>
+    <div class="card"><form id="rmFilter" class="toolbar" style="margin:0">
+      <div class="field"><label>下架日期（起）</label><input type="date" name="from" value="${f.from}"></div>
+      <div class="field"><label>下架日期（迄）</label><input type="date" name="to" value="${f.to}"></div>
+      <div class="field"><label>下架原因</label><select name="reason"><option value="">全部原因</option>${REASONS.map(r => `<option ${r === f.reason ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+      <div class="field" style="flex:1;min-width:160px"><label>關鍵字</label><input name="q" value="${esc(f.q)}" placeholder="商品名、條碼、廠商、備註…"></div>
+      <button type="button" class="btn sm ghost" data-act="rm-quick" data-range="month">本月</button>
+      <button type="button" class="btn sm ghost" data-act="rm-quick" data-range="last">上個月</button>
+      <button type="button" class="btn sm ghost" data-act="rm-quick" data-range="clear">清除篩選</button>
+    </form></div>
+    <div class="toolbar"><span class="muted" id="rmSum"></span><span style="flex:1"></span>
+      <button class="btn ghost" data-act="export-list" data-kind="removed">匯出篩選結果 Excel</button></div>
+    <div class="card" id="rmList"></div>`;
+  const form = $('#rmFilter');
+  form.addEventListener('input', () => { Object.assign(removedFilter, formData(form)); drawRemoved(); });
+  form.addEventListener('submit', e => e.preventDefault());
+  drawRemoved();
+}
+function drawRemoved() {
+  const list = filteredRemovals();
+  $('#rmSum').textContent = `共 ${list.length} 筆、${sumQty(list)} 件`;
+  $('#rmList').innerHTML = !list.length ? '<div class="empty">沒有符合的下架紀錄</div>' :
+    `<table class="tbl"><thead><tr><th>下架日期</th><th>商品名</th><th>廠商</th><th>品號</th><th>條碼</th><th>數量</th><th>效期</th><th>原因</th><th>備註</th><th></th></tr></thead><tbody>
+    ${list.map(r => `<tr><td data-label="下架日期" class="mono">${r.date}</td><td data-label="商品名"><b>${esc(r.name)}</b></td><td data-label="廠商">${esc(r.vendor)}</td><td data-label="品號">${esc(r.itemNo)}</td>
+      <td data-label="條碼" class="mono">${esc(r.barcode)}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td>
+      <td data-label="原因">${badge('done')} ${esc(reasonText(r))}</td><td data-label="備註">${esc(r.note)}</td>
+      <td class="acts-cell"><button class="btn sm ghost dt" data-act="del-removal" data-id="${r.id}">刪除紀錄</button></td></tr>`).join('')}</tbody></table>`;
+}
+
+/* ---------- 商品主檔 ---------- */
+function renderProducts() {
+  $('#app').innerHTML = `<h2>📦 商品主檔管理</h2>
+    <div class="toolbar"><div class="field" style="flex:1;min-width:200px"><input id="prodSearch" value="${esc(productQ)}" placeholder="搜尋條碼、商品名、品號、廠商…" autocomplete="off"></div>
+      <button class="btn primary" data-act="new-product">＋ 新增商品</button>
+      <a class="btn ghost" href="#data" style="text-decoration:none">從 Excel 匯入</a></div>
+    <div class="card" id="prodList"></div>`;
+  const box = $('#prodSearch');
+  box.addEventListener('input', () => { productQ = box.value; drawProducts(); });
+  drawProducts();
+}
+function drawProducts() {
+  const all = Store.listProducts();
+  const list = all.filter(p => matchProduct(p, productQ))
+    .sort((a, b) => a.vendor.localeCompare(b.vendor, 'zh-Hant') || a.name.localeCompare(b.name, 'zh-Hant'));
+  const shown = list.slice(0, 300);
+  $('#prodList').innerHTML = !list.length ? `<div class="empty">${all.length ? '找不到符合的商品' : '還沒有商品，請按「新增商品」或從 Excel 匯入'}</div>` :
+    `<p class="sum" style="margin:0 0 8px">共 ${list.length} 項${list.length > 300 ? '（只顯示前 300 項，請用搜尋縮小範圍）' : ''}</p>
+    <table class="tbl"><thead><tr><th>廠商</th><th>商品名</th><th>品號</th><th>商品條碼</th><th>批次</th><th></th></tr></thead><tbody>
+    ${shown.map(p => { const bs = Store.batchesOf(p.barcode); return `<tr>
+      <td data-label="廠商">${esc(p.vendor)}</td><td data-label="商品名"><b>${esc(p.name)}</b></td><td data-label="品號">${esc(p.itemNo)}</td>
+      <td data-label="商品條碼" class="mono">${esc(p.barcode)}</td><td data-label="批次">${bs.length ? `${bs.length} 批／${sumQty(bs)} 件` : '<span class="muted">—</span>'}</td>
+      <td class="acts-cell"><button class="btn sm ghost" data-act="edit-product" data-id="${p.id}">編輯</button>
+      <button class="btn sm ghost dt" data-act="del-product" data-id="${p.id}">刪除</button></td></tr>`; }).join('')}</tbody></table>`;
+}
+function openProductModal(id) {
+  const p = id ? Store.getProduct(id) : {};
+  openModal(`<h3>${id ? '✏️ 編輯商品' : '＋ 新增商品'}</h3>
+    <form id="prodForm" autocomplete="off">${productFields(p)}
+    ${id ? '<p class="muted" style="font-size:13px;margin-top:0">※ 修改條碼時，此商品的效期批次會一起改到新條碼。</p>' : ''}
+    <div class="acts"><button type="button" class="btn ghost" data-close>取消</button><button class="btn primary">儲存</button></div></form>`);
+  const f = $('#prodForm');
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      if (id) await Store.updateProduct(id, formData(f)); else await Store.addProduct(formData(f));
+      toast(id ? '已更新商品' : '已新增商品');
+      closeModal(); render();
+    } catch (err) { alert(err.message); }
+  });
+}
+function openBatchModal(id) {
+  const b = Store.getBatch(id);
+  if (!b) return;
+  const e0 = enrich(b);
+  openModal(`<h3>✏️ 編輯效期批次</h3>
+    <div class="pinfo"><b>${esc(e0.name)}</b>｜條碼 <span class="mono">${esc(b.barcode)}</span>｜建立日期 ${b.createdAt}</div>
+    <form id="batchEdit" autocomplete="off" class="grid2">
+      <div class="field"><label>數量</label><input name="qty" type="number" min="1" step="1" value="${b.qty}" required></div>
+      ${expiryField('expiry', b.expiry)}
+      <div class="acts full"><button type="button" class="btn ghost" data-close>取消</button><button class="btn primary">儲存</button></div></form>`);
+  const f = $('#batchEdit');
+  bindExpiry(f);
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await Store.updateBatch(id, formData(f)); toast('已更新批次'); closeModal(); render(); }
+    catch (err) { alert(err.message); }
+  });
+}
+
+/* ---------- Excel ---------- */
+const PRODUCT_HEAD = ['廠商', '商品名', '品號', '商品條碼'];
+function needXLSX() {
+  if (typeof XLSX === 'undefined') { alert('Excel 元件尚未載入，請確認網路連線後重新整理頁面。'); return false; }
+  return true;
+}
+function renderData() {
+  const s = Store.getSettings();
+  $('#app').innerHTML = `<h2>📊 Excel 匯入／匯出</h2>
+    <div class="datacards">
+      <div class="card"><h3>📥 匯入商品主檔</h3>
+        <p>欄位：廠商、商品名、品號、商品條碼。條碼已存在的商品會以 Excel 內容更新；新條碼會新增。</p>
+        <div class="acts" style="justify-content:flex-start"><button class="btn ghost" data-act="template">下載範本</button>
+        <button class="btn primary" data-act="pick-products">選擇 Excel 檔匯入</button></div></div>
+      <div class="card"><h3>💾 匯出全部資料（備份）</h3>
+        <p>商品主檔、效期批次、下架紀錄分成不同工作表。建議每週備份一次。<br>上次備份：${s.lastBackup ? new Date(s.lastBackup).toLocaleString('zh-TW') : '尚未備份'}</p>
+        <div class="acts" style="justify-content:flex-start"><button class="btn primary" data-act="export-all">匯出備份檔</button></div></div>
+      <div class="card"><h3>♻️ 從備份檔還原</h3>
+        <p>選擇之前匯出的備份檔。<b class="red">目前這台電腦上的商品、批次、下架紀錄會被備份檔內容完全取代。</b></p>
+        <div class="acts" style="justify-content:flex-start"><button class="btn danger" data-act="pick-restore">選擇備份檔還原</button></div></div>
+    </div>`;
+}
+function downloadTemplate() {
+  if (!needXLSX()) return;
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([PRODUCT_HEAD, ['範例廠商', '範例貓飼料 1.5kg', 'A0001', '4710000000001']]);
+  ws['!cols'] = [{ wch: 18 }, { wch: 32 }, { wch: 14 }, { wch: 20 }];
+  XLSX.utils.book_append_sheet(wb, ws, '商品主檔');
+  const note = XLSX.utils.aoa_to_sheet([
+    ['填寫說明'],
+    ['1. 請在「商品主檔」工作表填資料，第一列標題請勿修改：廠商、商品名、品號、商品條碼'],
+    ['2. 「商品名」與「商品條碼」必填；條碼不可重複'],
+    ['3. 匯入時若條碼已存在，會用 Excel 的廠商、商品名、品號更新原資料'],
+    ['4. 建議先把「商品條碼」整欄設成「文字」格式，避免開頭的 0 消失或變成科學記號'],
+    ['5. 範例那一列請刪除後再匯入'],
+  ]);
+  note['!cols'] = [{ wch: 80 }];
+  XLSX.utils.book_append_sheet(wb, note, '說明');
+  XLSX.writeFile(wb, '商品主檔匯入範本.xlsx');
+}
+async function readSheetRows(wb, name) {
+  const ws = wb.Sheets[name];
+  if (!ws) return null;
+  return XLSX.utils.sheet_to_json(ws, { defval: '', raw: true }).map(r => {
+    const o = {};
+    for (const k in r) o[String(k).trim()] = r[k];
+    return o;
+  });
+}
+async function readWorkbook(file) {
+  const buf = await file.arrayBuffer();
+  return XLSX.read(buf, { type: 'array', cellDates: true });
+}
+async function importProducts(file) {
+  if (!needXLSX()) return;
+  try {
+    const wb = await readWorkbook(file);
+    const rows = await readSheetRows(wb, wb.Sheets['商品主檔'] ? '商品主檔' : wb.SheetNames[0]);
+    if (!rows || !rows.length) { alert('檔案裡沒有資料'); return; }
+    if (!('商品條碼' in rows[0] || '條碼' in rows[0])) { alert('找不到「商品條碼」欄位，請使用範本格式（廠商、商品名、品號、商品條碼）'); return; }
+    const mapped = rows.map(r => ({
+      vendor: r['廠商'], name: r['商品名'] ?? r['商品名稱'], itemNo: r['品號'], barcode: r['商品條碼'] ?? r['條碼'],
+    }));
+    const res = await Store.upsertProducts(mapped);
+    let msg = `匯入完成！\n\n新增：${res.added} 項\n更新：${res.updated} 項\n未變動：${res.same} 項`;
+    if (res.skipped.length) msg += `\n\n略過（資料不完整）${res.skipped.length} 列：\n${res.skipped.slice(0, 10).join('\n')}${res.skipped.length > 10 ? '\n…' : ''}`;
+    if (res.dupInFile.length) msg += `\n\n檔案內條碼重複（只取第一筆）${res.dupInFile.length} 列：\n${res.dupInFile.slice(0, 10).join('\n')}${res.dupInFile.length > 10 ? '\n…' : ''}`;
+    alert(msg);
+    render();
+  } catch (err) { alert('讀取檔案失敗：' + err.message); }
+}
+function batchRowsForExcel(list) {
+  return list.map(b => ({ 商品條碼: b.barcode, 商品名: b.name, 廠商: b.vendor, 品號: b.itemNo, 數量: b.qty, 效期: b.expiry, 剩餘天數: b.days, 狀態: STATUS[b.status].label, 建立日期: b.createdAt }));
+}
+function removalRowsForExcel(list) {
+  return list.map(r => ({ 下架日期: r.date, 商品條碼: r.barcode, 商品名: r.name, 廠商: r.vendor, 品號: r.itemNo, 數量: r.qty, 效期: r.expiry, 下架原因: r.reason, 特殊原因說明: r.reasonDetail || '', 備註: r.note || '' }));
+}
+function addSheet(wb, rows, name, head) {
+  const ws = rows.length ? XLSX.utils.json_to_sheet(rows) : XLSX.utils.aoa_to_sheet([head]);
+  const keys = rows.length ? Object.keys(rows[0]) : head;
+  ws['!cols'] = keys.map(k => ({ wch: /商品名/.test(k) ? 30 : /條碼|備註|說明/.test(k) ? 18 : 12 }));
+  XLSX.utils.book_append_sheet(wb, ws, name);
+}
+const storeTag = () => (Store.getSettings().storeName || '本店').replace(/[\\/:*?"<>|]/g, '');
+const dateTag = () => today().replace(/-/g, '');
+
+async function exportAll() {
+  if (!needXLSX()) return;
+  const wb = XLSX.utils.book_new();
+  const products = Store.listProducts().map(p => ({ 廠商: p.vendor, 商品名: p.name, 品號: p.itemNo, 商品條碼: p.barcode }));
+  addSheet(wb, products, '商品主檔', PRODUCT_HEAD);
+  addSheet(wb, batchRowsForExcel(allBatches()), '效期批次', ['商品條碼', '商品名', '廠商', '品號', '數量', '效期', '剩餘天數', '狀態', '建立日期']);
+  addSheet(wb, removalRowsForExcel(Store.listRemovals().sort((a, b) => a.date.localeCompare(b.date))), '下架紀錄', ['下架日期', '商品條碼', '商品名', '廠商', '品號', '數量', '效期', '下架原因', '特殊原因說明', '備註']);
+  const info = XLSX.utils.aoa_to_sheet([['項目', '內容'], ['分店名稱', Store.getSettings().storeName || ''], ['匯出時間', new Date().toLocaleString('zh-TW')], ['說明', '此檔可在「Excel → 從備份檔還原」匯入']]);
+  info['!cols'] = [{ wch: 12 }, { wch: 40 }];
+  XLSX.utils.book_append_sheet(wb, info, '備份資訊');
+  XLSX.writeFile(wb, `效期管理備份_${storeTag()}_${dateTag()}.xlsx`);
+  await Store.saveSettings({ lastBackup: new Date().toISOString() });
+  toast('✔ 備份檔已下載');
+  render();
+}
+function exportList(kind) {
+  if (!needXLSX()) return;
+  const wb = XLSX.utils.book_new();
+  let name;
+  if (kind === 'removed') {
+    addSheet(wb, removalRowsForExcel(filteredRemovals()), '下架紀錄', ['下架日期']);
+    name = '下架紀錄';
+  } else {
+    const list = allBatches().filter(b => b.status === kind);
+    name = kind === 'pend' ? '待處理清單' : '觀察名單';
+    addSheet(wb, batchRowsForExcel(list), name, ['商品條碼']);
+  }
+  XLSX.writeFile(wb, `${name}_${storeTag()}_${dateTag()}.xlsx`);
+}
+async function restoreBackup(file) {
+  if (!needXLSX()) return;
+  try {
+    const wb = await readWorkbook(file);
+    const pr = await readSheetRows(wb, '商品主檔');
+    if (!pr) { alert('這不是備份檔（找不到「商品主檔」工作表）。\n如果只是要匯入商品清單，請用「匯入商品主檔」。'); return; }
+    const br = (await readSheetRows(wb, '效期批次')) || [];
+    const rr = (await readSheetRows(wb, '下架紀錄')) || [];
+    const products = [], codes = new Set();
+    let bad = 0;
+    for (const r of pr) {
+      const p = { vendor: str(r['廠商']), name: str(r['商品名']), itemNo: str(r['品號']), barcode: str(r['商品條碼']) };
+      if (!p.barcode || !p.name || codes.has(p.barcode)) { if (p.barcode || p.name) bad++; continue; }
+      codes.add(p.barcode); products.push(p);
+    }
+    const batches = [];
+    for (const r of br) {
+      const b = { barcode: str(r['商品條碼']), qty: Number(r['數量']), expiry: parseDate(r['效期']), createdAt: parseDate(r['建立日期']) || today() };
+      if (!codes.has(b.barcode) || !b.expiry || !Number.isInteger(b.qty) || b.qty <= 0) { bad++; continue; }
+      batches.push(b);
+    }
+    const removals = [];
+    for (const r of rr) {
+      const x = {
+        date: parseDate(r['下架日期']), barcode: str(r['商品條碼']), name: str(r['商品名']), vendor: str(r['廠商']), itemNo: str(r['品號']),
+        qty: Number(r['數量']), expiry: parseDate(r['效期']) || '', reason: str(r['下架原因']), reasonDetail: str(r['特殊原因說明']), note: str(r['備註']),
+      };
+      if (!x.date || !x.barcode || !(x.qty > 0)) { bad++; continue; }
+      if (!REASONS.includes(x.reason)) { x.reasonDetail = x.reasonDetail || x.reason; x.reason = '特殊原因'; }
+      x.createdAt = x.date;
+      removals.push(x);
+    }
+    const ok = confirm(`備份檔內容：\n商品主檔 ${products.length} 項\n效期批次 ${batches.length} 批\n下架紀錄 ${removals.length} 筆${bad ? `\n（有 ${bad} 列資料不完整，會略過）` : ''}\n\n⚠️ 目前這台電腦上的資料會被完全取代，確定要還原嗎？`);
+    if (!ok) return;
+    if (!confirm('再確認一次：真的要用備份檔覆蓋目前所有資料嗎？')) return;
+    await Store.replaceAll({ products, batches, removals });
+    if (!Store.getSettings().storeName && wb.Sheets['備份資訊']) {
+      const info = XLSX.utils.sheet_to_json(wb.Sheets['備份資訊'], { header: 1 });
+      const row = info.find(r => r[0] === '分店名稱');
+      if (row && row[1]) await Store.saveSettings({ storeName: String(row[1]).trim() });
+    }
+    alert('✔ 還原完成！');
+    location.hash = 'home'; render();
+  } catch (err) { alert('讀取備份檔失敗：' + err.message); }
+}
+$('#fileProducts').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importProducts(f); });
+$('#fileRestore').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); });
+
+/* ---------- 設定 ---------- */
+function renderSettings() {
+  const s = Store.getSettings();
+  $('#app').innerHTML = `<h2>⚙️ 設定</h2>
+    <div class="card"><h3>分店名稱</h3>
+      <form id="setForm" class="toolbar" style="margin:0" autocomplete="off">
+        <div class="field" style="flex:1;min-width:220px"><input name="storeName" value="${esc(s.storeName)}" placeholder="例如：台中文心店" maxlength="40"></div>
+        <button class="btn primary">儲存</button></form>
+      <p class="muted" style="font-size:14px;margin-bottom:0">分店名稱只存在這台電腦，會顯示在頁首與匯出檔名。</p></div>
+    <div class="card"><h3>本機資料</h3>
+      <p>商品主檔 <b>${Store.listProducts().length}</b> 項｜效期批次 <b>${Store.listBatches().length}</b> 批｜下架紀錄 <b>${Store.listRemovals().length}</b> 筆</p>
+      <p class="muted" style="font-size:14px">狀態規則：剩 181 天以上為正常；91～180 天為🟡觀察名單；90 天內（含已過期）為🔴待處理；手動下架後移入⚫已下架。</p>
+      <button class="btn ghost dt" data-act="clear-all">清除本機全部資料</button></div>`;
+  const f = $('#setForm');
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    await Store.saveSettings({ storeName: f.storeName.value.trim() });
+    toast('已儲存分店名稱');
+    render();
+  });
+}
+
+/* =====================================================================
+ *  事件
+ * ===================================================================== */
+const ACTIONS = {
+  'remove': el => openRemoveModal(el.dataset.id),
+  'edit-batch': el => openBatchModal(el.dataset.id),
+  async 'del-batch'(el) {
+    const b = Store.getBatch(el.dataset.id); if (!b) return;
+    const e = enrich(b);
+    if (!confirm(`確定要刪除這筆批次嗎？（刪除不會留下架紀錄）\n\n${e.name}\n效期 ${e.expiry}｜數量 ${e.qty}`)) return;
+    await Store.deleteBatch(b.id); toast('已刪除批次'); render();
+  },
+  'edit-product': el => openProductModal(el.dataset.id),
+  'new-product': () => openProductModal(null),
+  async 'del-product'(el) {
+    const p = Store.getProduct(el.dataset.id); if (!p) return;
+    const bs = Store.batchesOf(p.barcode);
+    if (!confirm(`確定要刪除商品「${p.name}」嗎？${bs.length ? `\n\n⚠️ 這個商品還有 ${bs.length} 筆效期批次（共 ${sumQty(bs)} 件），會一起刪除！` : ''}\n（已下架紀錄會保留）`)) return;
+    await Store.deleteProduct(p.id); toast('已刪除商品'); render();
+  },
+  async 'del-removal'(el) {
+    const r = Store.listRemovals().find(x => x.id === el.dataset.id); if (!r) return;
+    if (!confirm(`確定要刪除這筆下架紀錄嗎？（無法復原）\n\n${r.name}｜${r.date}｜數量 ${r.qty}`)) return;
+    await Store.deleteRemoval(r.id); toast('已刪除紀錄'); render();
+  },
+  'add-batch-for': el => handleScan(el.dataset.code),
+  'scan-cancel': () => { scanState = null; render(); focusScan(); },
+  'export-all': () => exportAll(),
+  'export-list': el => exportList(el.dataset.kind),
+  'template': () => downloadTemplate(),
+  'pick-products': () => $('#fileProducts').click(),
+  'pick-restore': () => $('#fileRestore').click(),
+  'rm-quick'(el) {
+    const n = new Date();
+    if (el.dataset.range === 'month') Object.assign(removedFilter, { from: ymd(new Date(n.getFullYear(), n.getMonth(), 1)), to: ymd(new Date(n.getFullYear(), n.getMonth() + 1, 0)) });
+    else if (el.dataset.range === 'last') Object.assign(removedFilter, { from: ymd(new Date(n.getFullYear(), n.getMonth() - 1, 1)), to: ymd(new Date(n.getFullYear(), n.getMonth(), 0)) });
+    else Object.assign(removedFilter, { from: '', to: '', reason: '', q: '' });
+    render();
+  },
+  async 'clear-all'() {
+    if (!confirm('確定要清除這台電腦上的全部商品、批次與下架紀錄嗎？\n建議先匯出備份！')) return;
+    if (!confirm('再確認一次：資料清除後無法復原，確定清除？')) return;
+    await Store.clearAll(); toast('已清除全部資料'); render();
+  },
+};
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || !ACTIONS[el.dataset.act]) return;
+  e.preventDefault();
+  try { await ACTIONS[el.dataset.act](el); } catch (err) { alert(err.message); }
+});
+
+$('#scanForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if (modalOpen()) return;
+  handleScan($('#scanInput').value);
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && modalOpen()) { closeModal(); return; }
+  // 焦點不在任何輸入框時，按鍵（例如 PDA 掃描）自動導向掃描框
+  if (modalOpen() || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+  const a = document.activeElement;
+  if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return;
+  $('#scanInput').focus();
+});
+
+/* ---------- 啟動 ---------- */
+Store.init().then(() => {
+  render();
+  if (['home', 'scan'].includes(route)) focusScan();
+});
+</script>
+</body>
+</html>
