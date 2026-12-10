@@ -230,7 +230,7 @@ window.addEventListener('error', function (e) {
 /* =====================================================================
  *  常數與工具
  * ===================================================================== */
-const REASONS = ['即期', '破包', '滯銷', '發霉', '特殊原因'];
+const REASONS = ['即期', '破包', '滯銷', '發霉', '廠商要求', '特殊原因'];
 const WATCH_MAX = 180;   // 91～180 天：觀察名單
 const PEND_MAX = 90;     // 90 天內（含已過期）：該下架
 const RESULTS = ['退貨', '換貨', '報廢', '其他'];   // 廠商處理結果
@@ -612,6 +612,22 @@ const Store = (() => {
       return rec;
     },
     async deleteRemoval(id) { await commit([{ t: 'del', table: 'removals', id }]); },
+    /** 直接新增退貨商品到「待廠商處理」（不經過效期批次，不扣庫存批次） */
+    async addRemoval({ barcode, qty, expiry, reason, reasonDetail, note, date }) {
+      const p = this.findProductByBarcode(barcode) || fail('找不到這個商品，請先建立商品主檔');
+      qty = Number(qty);
+      if (!Number.isInteger(qty) || qty <= 0) fail('數量必須是大於 0 的整數');
+      if (!REASONS.includes(reason)) fail('請選擇退貨原因');
+      if (reason === '特殊原因' && !str(reasonDetail)) fail('請填寫特殊原因');
+      const rec = {
+        id: uid(), store: curStore(), barcode: p.barcode, vendor: p.vendor || '', name: p.name || '', itemNo: p.itemNo || '',
+        qty, expiry: parseDate(expiry) || '', date: parseDate(date) || today(),
+        reason, reasonDetail: reason === '特殊原因' ? str(reasonDetail) : '', note: str(note), createdAt: today(),
+        handled: '', result: '', resultDetail: '', docNo: '', handler: '',
+      };
+      await commit([{ t: 'put', table: 'removals', rec }]);
+      return rec;
+    },
     /** 廠商處理完成：一次可處理多筆下架紀錄 */
     async handleRemovals(ids, { handled, result, resultDetail, docNo, handler }) {
       if (!RESULTS.includes(result)) fail('請選擇處理結果');
@@ -968,6 +984,7 @@ function drawSearch() {
       return `<div class="result"><div class="rh"><div><b style="font-size:18px">${esc(p.name)}</b>
         <div class="pmeta"><span>廠商 <b>${vendorLink(p.vendor)}</b></span><span>品號 <b>${esc(p.itemNo) || '—'}</b></span><span>條碼 <b class="mono">${esc(p.barcode)}</b></span><span>共 <b>${bs.length}</b> 批、<b>${sumQty(bs)}</b> 件</span></div></div>
         <div class="acts"><button class="btn sm primary" data-act="add-batch-for" data-code="${esc(p.barcode)}">＋ 新增批次</button>
+        <button class="btn sm ghost" data-act="add-return" data-code="${esc(p.barcode)}">＋ 加入退貨</button>
         <button class="btn sm ghost" data-act="edit-product" data-id="${p.id}">編輯商品</button></div></div>
         ${batchTable(bs, { showProduct: false, actions: ['edit', 'delete', 'remove'], empty: '尚無效期批次' })}
         ${removalHistory(p.barcode)}</div>`;
@@ -981,7 +998,7 @@ function removalHistory(barcode) {
   const nWait = rs.filter(isWaiting).length;
   return `<details class="rm-hist" style="margin-top:10px"><summary style="cursor:pointer;font-weight:bold">⚫ 下架／退換貨紀錄（${rs.length} 筆、${sumQty(rs)} 件，最近下架 ${rs[0].date}${nWait ? `，<span style="color:var(--wait)">${nWait} 筆等廠商處理</span>` : ''}）</summary>
     <table class="tbl" style="margin-top:6px"><thead><tr><th>下架日期</th><th>數量</th><th>效期</th><th>下架原因</th><th>狀態／處理結果</th><th>處理日期</th><th>單號</th><th>處理人</th><th>備註</th></tr></thead><tbody>
-    ${rs.map(r => `<tr><td data-label="下架日期" class="mono">${r.date}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td>
+    ${rs.map(r => `<tr><td data-label="下架日期" class="mono">${r.date}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry || '—'}</td>
       <td data-label="下架原因">${esc(reasonText(r))}</td><td data-label="狀態／處理結果">${r.handled ? `<b>${esc(resultText(r))}</b>` : badge('wait')}</td>
       <td data-label="處理日期" class="mono">${r.handled || '—'}</td><td data-label="單號">${esc(r.docNo)}</td><td data-label="處理人">${esc(r.handler)}</td><td data-label="備註">${esc(r.note)}</td></tr>`).join('')}</tbody></table></details>`;
 }
@@ -1019,7 +1036,7 @@ function waitTable(list, { groupTitle = true } = {}) {
       <button class="btn sm primary" data-act="handle-checked">✔ 勾選的處理完成</button></h3>
     <table class="tbl"><thead><tr><th></th><th>下架日期</th><th>商品名</th><th>條碼</th><th>數量</th><th>效期</th><th>下架原因</th><th>備註</th><th></th></tr></thead><tbody>
     ${rs.map(r => `<tr><td data-label="勾選"><input type="checkbox" class="ck ck-one" value="${r.id}"></td><td data-label="下架日期" class="mono">${r.date}</td><td data-label="商品名"><b>${esc(r.name)}</b></td>
-      <td data-label="條碼" class="mono">${esc(r.barcode)}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td>
+      <td data-label="條碼" class="mono">${esc(r.barcode)}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry || '—'}</td>
       <td data-label="下架原因">${esc(reasonText(r))}</td><td data-label="備註">${esc(r.note)}</td>
       <td class="acts-cell"><button class="btn sm primary" data-act="handle-one" data-id="${r.id}">處理完成</button>
       <button class="btn sm ghost dt" data-act="del-removal" data-id="${r.id}">刪除</button></td></tr>`).join('')}</tbody></table></div>`).join('');
@@ -1028,8 +1045,73 @@ function renderWaiting() {
   const list = Store.listRemovals().filter(isWaiting);
   $('#app').innerHTML = `<h2>🟠 待廠商處理 <small>已下架、等廠商來退貨／換貨；處理完按「處理完成」記錄結果</small></h2>
     <div class="toolbar"><span class="muted">共 ${list.length} 筆、${sumQty(list)} 件</span><span style="flex:1"></span>
+    <button class="btn primary" data-act="add-return">＋ 新增退貨商品</button>
     <button class="btn ghost" data-act="export-list" data-kind="wait">匯出 Excel（給廠商用）</button></div>
     ${waitTable(list)}`;
+}
+/** 直接新增退貨商品（進入待廠商處理）；code=預先帶入的商品條碼，vendor=只列這家廠商的商品 */
+function openReturnModal({ code = '', vendor = '' } = {}) {
+  let picked = code ? Store.findProductByBarcode(code) : null;
+  const onlyVendor = vendor && vendor !== NO_VENDOR ? vendor : '';
+  openModal(`<h3>＋ 新增退貨商品 <small class="muted">（直接加入🟠待廠商處理，不影響效期批次）</small></h3>
+    <form id="rtForm" autocomplete="off">
+      <div class="field"><label>商品 *（掃條碼或輸入商品名、品號${onlyVendor ? `，只列「${esc(onlyVendor)}」` : ''}）</label>
+        <input name="pq" placeholder="條碼／商品名／品號…">
+        <div id="rtPick" style="margin-top:6px"></div></div>
+      <div class="field"><label>退貨原因 *</label><div class="reasons">
+        ${REASONS.map(r => `<label class="chip"><input type="radio" name="reason" value="${r}" ${r === '廠商要求' ? 'checked' : ''}>${r}</label>`).join('')}
+      </div></div>
+      <div class="field" id="rtSpecial" hidden><label>特殊原因說明 *</label><input name="reasonDetail" placeholder="請說明原因"></div>
+      <div class="grid2">
+        <div class="field"><label>數量 *</label><input name="qty" type="number" min="1" step="1" required></div>
+        <div class="field"><label>效期（選填）</label><input name="expiry" type="date"></div>
+      </div>
+      <div class="field"><label>下架日期</label><input name="date" type="date" value="${today()}" required></div>
+      <div class="field"><label>備註</label><textarea name="note" placeholder="選填，例如：廠商通知回收批號"></textarea></div>
+      <div class="acts"><button type="button" class="btn ghost" data-close>取消</button><button class="btn primary lg">加入待廠商處理</button></div>
+    </form>`);
+  const f = $('#rtForm');
+  const box = $('#rtPick');
+  const showPicked = () => {
+    box.innerHTML = picked ? `<div class="pinfo" style="margin:0">✔ <b>${esc(picked.name)}</b><br><span class="muted">廠商 ${esc(picked.vendor) || '—'}｜品號 ${esc(picked.itemNo) || '—'}｜條碼 <span class="mono">${esc(picked.barcode)}</span></span>
+      <button type="button" class="btn sm ghost" id="rtRepick" style="margin-left:8px">換一個</button></div>` : '';
+    f.pq.hidden = !!picked;
+    if (picked) $('#rtRepick').onclick = () => { picked = null; f.pq.value = ''; showPicked(); f.pq.focus(); };
+  };
+  const search = () => {
+    if (picked) return;
+    const q = f.pq.value.trim();
+    if (!q) { box.innerHTML = ''; return; }
+    const exact = Store.findProductByBarcode(q);
+    if (exact && (!onlyVendor || exact.vendor === onlyVendor)) { picked = exact; showPicked(); f.qty.focus(); return; }
+    const list = Store.listProducts().filter(p => (!onlyVendor || p.vendor === onlyVendor) && matchProduct(p, q)).slice(0, 8);
+    box.innerHTML = !list.length ? '<div class="muted">找不到符合的商品（新商品請先到📦商品主檔建立）</div>' :
+      list.map(p => `<button type="button" class="btn sm ghost rt-opt" data-code="${esc(p.barcode)}" style="display:block;width:100%;text-align:left;margin-bottom:4px">
+        <b>${esc(p.name)}</b> <span class="muted">${esc(p.vendor) || '—'}｜${esc(p.itemNo) || '—'}｜${esc(p.barcode)}</span></button>`).join('');
+    $$('.rt-opt', box).forEach(b => b.onclick = () => { picked = Store.findProductByBarcode(b.dataset.code); showPicked(); f.qty.focus(); });
+  };
+  f.pq.addEventListener('input', search);
+  f.pq.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+  const syncSpecial = () => {
+    const isSp = f.reason.value === '特殊原因';
+    $('#rtSpecial').hidden = !isSp;
+    if (isSp) $('[name=reasonDetail]', f).focus();
+  };
+  $$('[name=reason]', f).forEach(r => r.addEventListener('change', syncSpecial));
+  showPicked();
+  if (picked) setTimeout(() => f.qty.focus(), 40);
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!picked) { alert('請先選擇商品'); f.pq.focus(); return; }
+    const d = formData(f);
+    if (d.reason === '特殊原因' && !d.reasonDetail.trim()) { alert('請填寫特殊原因說明'); $('[name=reasonDetail]', f).focus(); return; }
+    try {
+      await Store.addRemoval({ ...d, barcode: picked.barcode });
+      toast(`已加入待廠商處理：${picked.name} ×${d.qty}`);
+      closeModal();
+      render();
+    } catch (err) { alert(err.message); }
+  });
 }
 /** 廠商處理完成的表單 */
 function openHandleModal(ids) {
@@ -1037,7 +1119,7 @@ function openHandleModal(ids) {
   if (!rs.length) { alert('請先勾選要處理的商品'); return; }
   const last = Store.getSettings().lastHandler || '';
   openModal(`<h3>✔ 廠商處理完成（${rs.length} 筆、${sumQty(rs)} 件）</h3>
-    <div class="pinfo">${rs.slice(0, 8).map(r => `<b>${esc(r.name)}</b> ×${r.qty}<span class="muted">（效期 ${r.expiry}）</span>`).join('<br>')}${rs.length > 8 ? `<br><span class="muted">…還有 ${rs.length - 8} 筆</span>` : ''}</div>
+    <div class="pinfo">${rs.slice(0, 8).map(r => `<b>${esc(r.name)}</b> ×${r.qty}<span class="muted">（效期 ${r.expiry || '—'}）</span>`).join('<br>')}${rs.length > 8 ? `<br><span class="muted">…還有 ${rs.length - 8} 筆</span>` : ''}</div>
     <form id="hdForm" autocomplete="off">
       <div class="field"><label>處理結果 *</label><div class="reasons">
         ${RESULTS.map(r => `<label class="chip"><input type="radio" name="result" value="${r}" ${r === '退貨' ? 'checked' : ''}>${r}</label>`).join('')}
@@ -1152,7 +1234,7 @@ function drawRemoved() {
   $('#rmList').innerHTML = !list.length ? '<div class="empty">沒有符合的處理紀錄</div>' :
     `<table class="tbl"><thead><tr><th>處理日期</th><th>處理結果</th><th>商品名</th><th>廠商</th><th>條碼</th><th>數量</th><th>效期</th><th>下架日期</th><th>下架原因</th><th>單號</th><th>處理人</th><th>備註</th><th></th></tr></thead><tbody>
     ${list.map(r => `<tr><td data-label="處理日期" class="mono">${r.handled}</td><td data-label="處理結果"><b>${esc(resultText(r))}</b></td><td data-label="商品名"><b>${esc(r.name)}</b></td><td data-label="廠商">${vendorLink(r.vendor)}</td>
-      <td data-label="條碼" class="mono">${esc(r.barcode)}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td>
+      <td data-label="條碼" class="mono">${esc(r.barcode)}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry || '—'}</td>
       <td data-label="下架日期" class="mono">${r.date}</td><td data-label="下架原因">${esc(reasonText(r))}</td><td data-label="單號">${esc(r.docNo)}</td><td data-label="處理人">${esc(r.handler)}</td><td data-label="備註">${esc(r.note)}</td>
       <td class="acts-cell"><button class="btn sm ghost" data-act="unhandle" data-id="${r.id}">退回待處理</button>
       <button class="btn sm ghost dt" data-act="del-removal" data-id="${r.id}">刪除</button></td></tr>`).join('')}</tbody></table>`;
@@ -1238,12 +1320,12 @@ function renderVendorDetail(name) {
           <td class="acts-cell"><button class="btn sm ghost" data-act="edit-product" data-id="${p.id}">編輯</button></td></tr>`;
       }).join('')}</tbody></table>`;
   } else if (vendorTab === 'wait') {
-    body = waitTable(wait, { groupTitle: false });
+    body = `<div class="toolbar"><span style="flex:1"></span><button class="btn primary sm" data-act="add-return" data-vendor="${esc(name)}">＋ 新增這家的退貨商品</button></div>` + waitTable(wait, { groupTitle: false });
   } else if (vendorTab === 'removed') {
     body = !rems.length ? '<div class="empty">沒有處理紀錄</div>' :
       `<table class="tbl"><thead><tr><th>處理日期</th><th>處理結果</th><th>商品名</th><th>條碼</th><th>數量</th><th>效期</th><th>下架原因</th><th>單號</th><th>處理人</th><th>備註</th></tr></thead><tbody>
       ${rems.map(r => `<tr><td data-label="處理日期" class="mono">${r.handled}</td><td data-label="處理結果"><b>${esc(resultText(r))}</b></td><td data-label="商品名"><b>${esc(r.name)}</b></td><td data-label="條碼" class="mono">${esc(r.barcode)}</td>
-        <td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry}</td><td data-label="下架原因">${esc(reasonText(r))}</td><td data-label="單號">${esc(r.docNo)}</td><td data-label="處理人">${esc(r.handler)}</td><td data-label="備註">${esc(r.note)}</td></tr>`).join('')}</tbody></table>
+        <td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry || '—'}</td><td data-label="下架原因">${esc(reasonText(r))}</td><td data-label="單號">${esc(r.docNo)}</td><td data-label="處理人">${esc(r.handler)}</td><td data-label="備註">${esc(r.note)}</td></tr>`).join('')}</tbody></table>
       <p class="sum">共 ${rems.length} 筆、${sumQty(rems)} 件</p>`;
   } else {
     const list = { pend, watch, ok, all: bs }[vendorTab];
@@ -1688,6 +1770,7 @@ const ACTIONS = {
     await Store.deleteProduct(p.id); toast('已刪除商品'); render();
   },
   'handle-one': el => openHandleModal([el.dataset.id]),
+  'add-return': el => openReturnModal({ code: el.dataset.code || '', vendor: el.dataset.vendor || '' }),
   'handle-checked'(el) {
     const g = el.closest('.vgroup');
     openHandleModal($$('.ck-one:checked', g).map(c => c.value));
