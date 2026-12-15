@@ -1592,7 +1592,12 @@ function printWaiting() {
       @page{size:A4;margin:10mm}
       html,body{margin:0!important;padding:0!important;background:#fff!important;width:auto!important;min-width:0!important}
       body>*:not(#printArea){display:none!important}
-      #printArea{display:block;width:100%;box-sizing:border-box;padding:6mm 12mm;font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#000}
+      #printArea{display:block;width:100%;box-sizing:border-box;padding:0 12mm;font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#000}
+      #printArea table.pg{border:0;table-layout:auto}
+      #printArea table.pg>thead>tr>td,#printArea table.pg>tfoot>tr>td,#printArea table.pg>tbody>tr>td{border:0;padding:0;word-break:normal;overflow-wrap:normal}
+      #printArea table.pg>tfoot{display:table-footer-group}
+      #printArea table.pg>tbody>tr{page-break-inside:auto;break-inside:auto}
+      #printArea .sp{height:12mm}
       #printArea section+section{margin-top:22px}
       #printArea h1,#printArea .meta{page-break-after:avoid;break-after:avoid}
       #printArea h1{font-size:20px;margin:0 0 4px;padding:0}#printArea h1 span{font-size:22px}
@@ -1610,7 +1615,8 @@ function printWaiting() {
   st.textContent = css;
   let area = document.getElementById('printArea');
   if (!area) { area = document.createElement('div'); area.id = 'printArea'; document.body.appendChild(area); }
-  area.innerHTML = pages;
+  // 外層表格的 thead/tfoot 會在每一頁重複 → 每頁上下都留白（列印邊界選「無」也不會切到字）
+  area.innerHTML = `<table class="pg"><thead><tr><td><div class="sp"></div></td></tr></thead><tfoot><tr><td><div class="sp"></div></td></tr></tfoot><tbody><tr><td>${pages}</td></tr></tbody></table>`;
   const title = document.title;
   document.title = `待廠商處理_${storeTag()}_${dateTag()}`;
   const done = () => { document.title = title; area.innerHTML = ''; window.removeEventListener('afterprint', done); };
