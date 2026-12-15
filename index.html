@@ -1584,22 +1584,23 @@ function printWaiting() {
     <h1>待廠商處理清單　<span>${esc(v)}</span></h1>
     <div class="meta">${store ? '分店：' + esc(store) + '　' : ''}列印日期：${today()}　共 ${rs.length} 筆、${sumQty(rs)} 件</div>
     <table><colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"><col class="c5"><col class="c6"><col class="c7"><col class="c8"><col class="c9"></colgroup><thead><tr><th>#</th><th>下架日期</th><th>商品名</th><th>條碼</th><th>品號</th><th>數量</th><th>效期</th><th>下架原因</th><th>備註</th></tr></thead><tbody>
-    ${rs.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.date)}</td><td>${esc(r.name)}</td><td>${esc(r.barcode)}</td><td>${esc(r.itemNo || '')}</td><td class="n">${esc(r.qty)}</td><td>${esc(r.expiry || '')}</td><td>${esc(reasonText(r))}</td><td>${esc(r.note || '')}</td></tr>`).join('')}
+    ${rs.map((r, i) => `<tr><td>${i + 1}</td><td class="d">${esc(r.date)}</td><td>${esc(r.name)}</td><td class="d">${esc(r.barcode)}</td><td>${esc(r.itemNo || '')}</td><td class="n">${esc(r.qty)}</td><td class="d">${esc(r.expiry || '')}</td><td>${esc(reasonText(r))}</td><td>${esc(r.note || '')}</td></tr>`).join('')}
     </tbody></table></section>`).join('');
   const css = `
     @media screen{#printArea{display:none}}
     @media print{
-      @page{size:A4;margin:20mm}
+      @page{size:A4;margin:10mm}
       html,body{margin:0!important;padding:0!important;background:#fff!important;width:auto!important;min-width:0!important}
       body>*:not(#printArea){display:none!important}
-      #printArea{display:block;width:100%;font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#000}
+      #printArea{display:block;width:100%;box-sizing:border-box;padding:6mm 12mm;font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#000}
       #printArea section+section{margin-top:22px}
       #printArea h1,#printArea .meta{page-break-after:avoid;break-after:avoid}
       #printArea h1{font-size:20px;margin:0 0 4px;padding:0}#printArea h1 span{font-size:22px}
       #printArea .meta{font-size:13px;margin:0 0 8px}
-      #printArea table{width:100%;max-width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed;margin:0}
-      #printArea col.c1{width:5%}#printArea col.c2{width:11%}#printArea col.c3{width:24%}#printArea col.c4{width:13%}#printArea col.c5{width:8%}
-      #printArea col.c6{width:6%}#printArea col.c7{width:11%}#printArea col.c8{width:10%}#printArea col.c9{width:12%}
+      #printArea table{width:100%;max-width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed;margin:0;box-sizing:border-box}
+      #printArea col.c1{width:4%}#printArea col.c2{width:12%}#printArea col.c3{width:23%}#printArea col.c4{width:15%}#printArea col.c5{width:9%}
+      #printArea col.c6{width:6%}#printArea col.c7{width:12%}#printArea col.c8{width:9%}#printArea col.c9{width:10%}
+      #printArea td.d{white-space:nowrap;word-break:keep-all;overflow-wrap:normal;font-size:10.5px}
       #printArea th,#printArea td{border:1px solid #444;padding:3px 4px;text-align:left;vertical-align:top;word-break:break-all;overflow-wrap:anywhere;font-size:11px;background:none;position:static}
       #printArea th{background:#eee}#printArea td.n{text-align:right;font-weight:bold}
       #printArea tr{page-break-inside:avoid}#printArea thead{display:table-header-group}
