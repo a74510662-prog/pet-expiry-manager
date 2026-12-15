@@ -345,6 +345,11 @@ const Store = (() => {
   const fail = msg => { throw new Error(msg); };
   const cloud = () => !!(settings.cloudOn && settings.syncUrl && settings.storeName);
   const prefix = () => cloud() ? KEY.cloud : KEY.local;
+  const liveRemoval = r => {
+    if (r.handled) return { ...r };
+    const p = db.products.find(x => x.barcode === r.barcode);
+    return p ? { ...r, name: p.name || r.name, vendor: p.vendor || '', itemNo: p.itemNo || '' } : { ...r };
+  };
   const cleanProduct = p => ({ vendor: str(p.vendor), name: str(p.name), itemNo: str(p.itemNo), barcode: str(p.barcode) });
   const curStore = () => cloud() ? settings.storeName : '';
 
@@ -596,7 +601,8 @@ const Store = (() => {
     async deleteBatch(id) { await commit([{ t: 'del', table: 'batches', id }]); },
 
     /* ---- 下架 ---- */
-    listRemovals: () => db.removals.slice(),
+    /** 尚未處理的紀錄一律顯示主檔目前的品名／廠商／品號（主檔改過也會一致）；已處理的保留當時資料 */
+    listRemovals: () => db.removals.map(liveRemoval),
     /** 下架（可部分下架）：寫入下架紀錄並扣掉批次數量，數量歸零就移除批次 */
     async removeBatch(batchId, { qty, reason, reasonDetail, note, date }) {
       const b = this.getBatch(batchId) || fail('找不到這個批次（可能已被其他裝置處理）');
@@ -640,7 +646,7 @@ const Store = (() => {
       if (!RESULTS.includes(result)) fail('請選擇處理結果');
       if (result === '其他' && !str(resultDetail)) fail('請填寫其他原因');
       const date = parseDate(handled) || today();
-      const ops = ids.map(id => db.removals.find(r => r.id === id)).filter(Boolean).map(r => ({ t: 'put', table: 'removals', rec: {
+      const ops = ids.map(id => db.removals.find(r => r.id === id)).filter(Boolean).map(liveRemoval).map(r => ({ t: 'put', table: 'removals', rec: {
         ...r, handled: date, result, resultDetail: result === '其他' ? str(resultDetail) : '', docNo: str(docNo), handler: str(handler),
       } }));
       if (!ops.length) fail('找不到要處理的紀錄（可能已被其他裝置處理）');
@@ -1041,9 +1047,9 @@ function waitTable(list, { groupTitle = true } = {}) {
     <h3>${groupTitle ? vendorLink(v === NO_VENDOR ? '' : v) : ''}<small>${rs.length} 筆、${sumQty(rs)} 件</small><span style="flex:1"></span>
       <label class="muted" style="font-size:14px;font-weight:normal"><input type="checkbox" class="ck ck-all"> 全選</label>
       <button class="btn sm primary" data-act="handle-checked">✔ 勾選的處理完成</button></h3>
-    <table class="tbl"><thead><tr><th></th><th>下架日期</th><th>商品名</th><th>條碼</th><th>數量</th><th>效期</th><th>下架原因</th><th>備註</th><th></th></tr></thead><tbody>
+    <table class="tbl"><thead><tr><th></th><th>下架日期</th><th>商品名</th><th>條碼</th><th>品號</th><th>數量</th><th>效期</th><th>下架原因</th><th>備註</th><th></th></tr></thead><tbody>
     ${rs.map(r => `<tr><td data-label="勾選"><input type="checkbox" class="ck ck-one" value="${r.id}"></td><td data-label="下架日期" class="mono">${r.date}</td><td data-label="商品名"><b>${esc(r.name)}</b></td>
-      <td data-label="條碼" class="mono">${esc(r.barcode)}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry || '—'}</td>
+      <td data-label="條碼" class="mono">${esc(r.barcode)}</td><td data-label="品號" class="mono">${esc(r.itemNo) || '—'}</td><td data-label="數量"><b>${r.qty}</b></td><td data-label="效期" class="mono">${r.expiry || '—'}</td>
       <td data-label="下架原因">${esc(reasonText(r))}</td><td data-label="備註">${esc(r.note)}</td>
       <td class="acts-cell"><button class="btn sm primary" data-act="handle-one" data-id="${r.id}">處理完成</button>
       <button class="btn sm ghost dt" data-act="del-removal" data-id="${r.id}">刪除</button></td></tr>`).join('')}</tbody></table></div>`).join('');
