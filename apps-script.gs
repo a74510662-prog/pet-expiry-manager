@@ -14,7 +14,7 @@
 
 const TOKEN = '請改成你自己的密碼';
 
-const SCHEMA = 2; // 2：下架紀錄加上廠商處理欄位（處理日期、處理結果、單號、處理人）
+const SCHEMA = 3; // 2：下架紀錄加上廠商處理欄位（處理日期、處理結果、單號、處理人）；3：可匯出成新的 Google 試算表
 
 const SHEETS = {
   products: {
@@ -77,6 +77,8 @@ function handle(req) {
     case 'apply':
       if (!store) throw new Error('請先設定分店名稱');
       return applyOps(store, req.ops || []);
+    case 'exportSheet':
+      return exportSheet(req);
     case 'deleteProduct':
       if (!store) throw new Error('請先設定分店名稱');
       return deleteProduct(store, String(req.id || ''), String(req.barcode || ''));
@@ -227,4 +229,33 @@ function deleteProduct(store, id, barcode) {
   writeT('batches', batches.filter(function (b) { return !(b.barcode === barcode && b.store === store); }));
   bumpRev();
   return { rev: getRev() };
+}
+
+/* ---------- 匯出成新的 Google 試算表（建在部署者的雲端硬碟，可共用給指定帳號） ---------- */
+function exportSheet(req) {
+  const title = String(req.title || '匯出').slice(0, 100);
+  const head = (req.head || []).map(String);
+  const rows = (req.rows || []).map(function (r) {
+    return head.map(function (_, i) { return r[i] === null || r[i] === undefined ? '' : String(r[i]); });
+  });
+  if (!head.length) throw new Error('沒有可匯出的欄位');
+  const ss = SpreadsheetApp.create(title);
+  const sh = ss.getSheets()[0];
+  sh.setName(String(req.sheetName || '工作表1').slice(0, 90));
+  const all = [head].concat(rows);
+  if (sh.getMaxColumns() < head.length) sh.insertColumnsAfter(sh.getMaxColumns(), head.length - sh.getMaxColumns());
+  const rng = sh.getRange(1, 1, all.length, head.length);
+  rng.setNumberFormat('@');
+  rng.setValues(all);
+  sh.getRange(1, 1, 1, head.length).setFontWeight('bold').setBackground('#fde7c8');
+  sh.setFrozenRows(1);
+  head.forEach(function (h, i) {
+    sh.setColumnWidth(i + 1, /商品名/.test(h) ? 240 : /條碼|備註|說明/.test(h) ? 150 : 100);
+  });
+  let shared = '';
+  const email = String(req.shareTo || '').trim();
+  if (email) {
+    try { ss.addEditor(email); shared = email; } catch (err) { shared = ''; }
+  }
+  return { url: ss.getUrl(), id: ss.getId(), shared: shared };
 }
