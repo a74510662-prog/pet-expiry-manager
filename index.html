@@ -1564,7 +1564,6 @@ async function exportWaitingGSheet(btn) {
   if (!list.length) { alert('目前沒有待廠商處理的商品。'); return; }
   const rows = removalRowsForExcel(list);
   const head = Object.keys(rows[0]);
-  const account = (Store.getSettings().gsheetAccount || '').trim();
   // 先開空白分頁（要在點擊當下開，否則會被瀏覽器擋），建好後再導向試算表
   let w = null;
   try { w = window.open('', '_blank'); if (w) w.document.write('<p style="font:20px sans-serif;padding:20px">正在建立 Google 試算表，請稍候…</p>'); } catch (e) { w = null; }
@@ -1572,12 +1571,12 @@ async function exportWaitingGSheet(btn) {
   try {
     const res = await RemoteAdapter.call('exportSheet', {
       title: `待廠商處理_${storeTag()}_${dateTag()}`, sheetName: '待廠商處理',
-      head: head, rows: rows.map(r => head.map(k => r[k])), shareTo: account,
+      head: head, rows: rows.map(r => head.map(k => r[k])),
     });
-    const url = res.url + (account ? (res.url.indexOf('?') >= 0 ? '&' : '?') + 'authuser=' + encodeURIComponent(account) : '');
+    const url = res.url;
     if (w && !w.closed) w.location.href = url;
     else openModal(`<h3>✔ 試算表已建立</h3><p><a href="${esc(url)}" target="_blank" rel="noopener">按這裡開啟 Google 試算表</a></p><div class="acts"><button class="btn primary" data-close>關閉</button></div>`);
-    toast(account && !res.shared ? '✔ 已建立，但共用給 ' + account + ' 失敗' : '✔ 已建立 Google 試算表（' + list.length + ' 筆）', account && !res.shared ? 'err' : 'ok');
+    toast('✔ 已建立 Google 試算表（' + list.length + ' 筆）');
   } catch (err) {
     if (w && !w.closed) w.close();
     alert(/未知的動作/.test(err.message)
@@ -1703,11 +1702,6 @@ function renderSettings() {
           <button class="btn primary" data-act="sync-now">🔄 立即同步</button>
           <button class="btn ghost" data-act="copy-link">📋 複製其他裝置的連線連結</button>
           <button class="btn ghost dt" data-act="cloud-off">停用雲端同步</button></div>
-        <form id="gsForm" class="field" style="margin-top:14px" autocomplete="off">
-          <label>匯出 Google 試算表用的帳號（Email）</label>
-          <div class="toolbar" style="margin:0"><input name="gsheetAccount" type="email" style="flex:1;min-width:220px" value="${esc(s.gsheetAccount || '')}" placeholder="例如：yourname@gmail.com（留空＝用瀏覽器目前登入的帳號）">
-          <button class="btn primary">儲存</button></div>
-          <p class="muted" style="font-size:13px;margin:4px 0 0">「待廠商處理」匯出的試算表會建在雲端主帳號的雲端硬碟，並共用給這個帳號編輯，開啟時也用這個帳號。每台裝置分開設定。</p></form>
         <div class="field" id="linkBox" hidden style="margin-top:10px"><label>把這個連結傳到 PDA（例如用 LINE）並用 PDA 打開，就會自動帶入雲端設定：</label><input readonly id="linkInput" class="mono"></div>`
       : `
         ${pre.syncUrl ? '<p class="notice warn" style="margin:0 0 10px">已從連線連結帶入雲端設定，請確認<b>分店名稱</b>後按「連線並啟用」。</p>' : ''}
@@ -1752,15 +1746,6 @@ function renderSettings() {
   });
 
   bindScanTest();
-
-  const gf = $('#gsForm');
-  if (gf) gf.addEventListener('submit', async e => {
-    e.preventDefault();
-    const v = gf.gsheetAccount.value.trim();
-    if (v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { alert('Email 格式不正確'); return; }
-    await Store.saveSettings({ gsheetAccount: v });
-    toast(v ? '已儲存匯出帳號' : '已清除匯出帳號（改用目前登入的帳號）');
-  });
 
   const cf = $('#cloudForm');
   if (cf) cf.addEventListener('submit', async e => {

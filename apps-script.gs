@@ -231,7 +231,7 @@ function deleteProduct(store, id, barcode) {
   return { rev: getRev() };
 }
 
-/* ---------- 匯出成新的 Google 試算表（建在部署者的雲端硬碟，可共用給指定帳號） ---------- */
+/* ---------- 匯出成新的 Google 試算表（建在部署者的雲端硬碟） ---------- */
 function exportSheet(req) {
   const title = String(req.title || '匯出').slice(0, 100);
   const head = (req.head || []).map(String);
@@ -252,10 +252,5 @@ function exportSheet(req) {
   head.forEach(function (h, i) {
     sh.setColumnWidth(i + 1, /商品名/.test(h) ? 240 : /條碼|備註|說明/.test(h) ? 150 : 100);
   });
-  let shared = '';
-  const email = String(req.shareTo || '').trim();
-  if (email) {
-    try { ss.addEditor(email); shared = email; } catch (err) { shared = ''; }
-  }
-  return { url: ss.getUrl(), id: ss.getId(), shared: shared };
+  return { url: ss.getUrl(), id: ss.getId() };
 }
