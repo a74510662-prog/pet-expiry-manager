@@ -389,6 +389,12 @@ const Store = (() => {
     Object.assign(status, patch, { mode: cloud() ? 'cloud' : 'local', pending: outbox.length });
     emit('status');
   }
+  /** 商品主檔改了 → 本店「待廠商處理」中同條碼的紀錄一起更新（已處理的紀錄保留原樣當歷史） */
+  function waitingSyncOps(oldBarcode, p) {
+    return db.removals.filter(r => !r.handled && r.barcode === oldBarcode &&
+      (r.barcode !== p.barcode || r.name !== p.name || r.vendor !== p.vendor || r.itemNo !== p.itemNo))
+      .map(r => ({ t: 'put', table: 'removals', rec: { ...r, barcode: p.barcode, name: p.name, vendor: p.vendor, itemNo: p.itemNo } }));
+  }
   async function commit(ops) {
     ops.forEach(applyOp);
     if (cloud()) outbox.push(...ops);
@@ -523,6 +529,7 @@ const Store = (() => {
       const rec = { ...old, ...p };
       const ops = [{ t: 'put', table: 'products', rec }];
       if (old.barcode !== p.barcode) ops.push({ t: 'rebarcode', from: old.barcode, to: p.barcode });
+      ops.push(...waitingSyncOps(old.barcode, rec));
       await commit(ops);
       return rec;
     },
@@ -555,7 +562,7 @@ const Store = (() => {
         const ex = this.findProductByBarcode(p.barcode);
         if (ex) {
           if (ex.vendor === p.vendor && ex.name === p.name && ex.itemNo === p.itemNo) r.same++;
-          else { ops.push({ t: 'put', table: 'products', rec: { ...ex, ...p } }); r.updated++; }
+          else { ops.push({ t: 'put', table: 'products', rec: { ...ex, ...p } }, ...waitingSyncOps(ex.barcode, { ...ex, ...p })); r.updated++; }
         } else {
           ops.push({ t: 'put', table: 'products', rec: { id: uid(), ...p, createdAt: today() } });
           r.added++;

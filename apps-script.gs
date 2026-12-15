@@ -177,6 +177,8 @@ function applyOps(store, ops) {
       const t = op.table;
       const rec = Object.assign({}, op.rec);
       if (t === 'products') {
+        const prev = T.products.filter(function (p) { return p.id === rec.id; })[0];
+        const oldBc = prev ? prev.barcode : rec.barcode;
         // 條碼已存在（別台裝置建的）→ 更新那一筆，不重複新增
         const same = T.products.filter(function (p) { return p.barcode === rec.barcode && p.id !== rec.id; })[0];
         if (same) {
@@ -187,6 +189,13 @@ function applyOps(store, ops) {
           if (i >= 0) T.products[i] = rec; else T.products.push(rec);
         }
         T.batches.forEach(function (b) { if (b.barcode === rec.barcode) b.name = rec.name; });
+        // 各分店「待廠商處理」（尚未處理）的同商品紀錄一起更新；已處理的保留原樣
+        T.removals.forEach(function (r) {
+          if (r.handled || (r.barcode !== oldBc && r.barcode !== rec.barcode)) return;
+          ['barcode', 'name', 'vendor', 'itemNo'].forEach(function (k) {
+            if (r[k] !== (rec[k] || '')) { r[k] = rec[k] || ''; dirty.removals = 1; }
+          });
+        });
         dirty.products = dirty.batches = 1;
         return;
       }
