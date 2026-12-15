@@ -1565,7 +1565,7 @@ function exportList(kind) {
   }
   XLSX.writeFile(wb, `${name}_${storeTag()}_${dateTag()}.xlsx`);
 }
-/** 列印待廠商處理：有勾選只印勾選的，沒勾就印畫面上全部；每家廠商從新的一頁開始 */
+/** 列印待廠商處理：有勾選只印勾選的，沒勾就印畫面上全部；依廠商分段（不分頁） */
 function printWaiting() {
   const all = $$('#app .ck-one').map(c => c.value);
   const picked = $$('#app .ck-one:checked').map(c => c.value);
@@ -1586,10 +1586,10 @@ function printWaiting() {
     ${rs.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.date)}</td><td>${esc(r.name)}</td><td>${esc(r.barcode)}</td><td>${esc(r.itemNo || '')}</td><td class="n">${esc(r.qty)}</td><td>${esc(r.expiry || '')}</td><td>${esc(reasonText(r))}</td><td>${esc(r.note || '')}</td></tr>`).join('')}
     </tbody></table></section>`).join('');
   const html = `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><title>待廠商處理_${esc(storeTag())}_${dateTag()}</title><style>
-    @page{size:A4;margin:12mm}
+    @page{size:A4;margin:20mm}
     body{font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#000;margin:0}
-    section{page-break-after:always;break-after:page}
-    section:last-child{page-break-after:auto;break-after:auto}
+    section+section{margin-top:22px}
+    h1,.meta{page-break-after:avoid;break-after:avoid}
     h1{font-size:20px;margin:0 0 4px}h1 span{font-size:22px}
     .meta{font-size:13px;margin-bottom:8px}
     table{width:100%;border-collapse:collapse;font-size:12px}
