@@ -1586,29 +1586,35 @@ function printWaiting() {
     <table><colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"><col class="c5"><col class="c6"><col class="c7"><col class="c8"><col class="c9"></colgroup><thead><tr><th>#</th><th>下架日期</th><th>商品名</th><th>條碼</th><th>品號</th><th>數量</th><th>效期</th><th>下架原因</th><th>備註</th></tr></thead><tbody>
     ${rs.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.date)}</td><td>${esc(r.name)}</td><td>${esc(r.barcode)}</td><td>${esc(r.itemNo || '')}</td><td class="n">${esc(r.qty)}</td><td>${esc(r.expiry || '')}</td><td>${esc(reasonText(r))}</td><td>${esc(r.note || '')}</td></tr>`).join('')}
     </tbody></table></section>`).join('');
-  const html = `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><title>待廠商處理_${esc(storeTag())}_${dateTag()}</title><style>
-    @page{size:A4;margin:20mm}
-    body{font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#000;margin:0}
-    section+section{margin-top:22px}
-    h1,.meta{page-break-after:avoid;break-after:avoid}
-    h1{font-size:20px;margin:0 0 4px}h1 span{font-size:22px}
-    .meta{font-size:13px;margin-bottom:8px}
-    html,body{width:100%}
-    table{width:100%;max-width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}
-    col.c1{width:5%}col.c2{width:11%}col.c3{width:24%}col.c4{width:13%}col.c5{width:8%}col.c6{width:6%}col.c7{width:11%}col.c8{width:10%}col.c9{width:12%}
-    th,td{border:1px solid #444;padding:3px 4px;text-align:left;vertical-align:top;word-break:break-all;overflow-wrap:anywhere}
-    th{background:#eee}td.n{text-align:right;font-weight:bold}
-    tr{page-break-inside:avoid}thead{display:table-header-group}
-  </style></head><body>${pages}</body></html>`;
-  const old = document.getElementById('printFrame');
-  if (old) old.remove();
-  const fr = document.createElement('iframe');
-  fr.id = 'printFrame';
-  fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
-  document.body.appendChild(fr);
-  const d = fr.contentWindow.document;
-  d.open(); d.write(html); d.close();
-  setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); }, 300);
+  const css = `
+    @media screen{#printArea{display:none}}
+    @media print{
+      @page{size:A4;margin:20mm}
+      html,body{margin:0!important;padding:0!important;background:#fff!important;width:auto!important;min-width:0!important}
+      body>*:not(#printArea){display:none!important}
+      #printArea{display:block;width:100%;font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;color:#000}
+      #printArea section+section{margin-top:22px}
+      #printArea h1,#printArea .meta{page-break-after:avoid;break-after:avoid}
+      #printArea h1{font-size:20px;margin:0 0 4px;padding:0}#printArea h1 span{font-size:22px}
+      #printArea .meta{font-size:13px;margin:0 0 8px}
+      #printArea table{width:100%;max-width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed;margin:0}
+      #printArea col.c1{width:5%}#printArea col.c2{width:11%}#printArea col.c3{width:24%}#printArea col.c4{width:13%}#printArea col.c5{width:8%}
+      #printArea col.c6{width:6%}#printArea col.c7{width:11%}#printArea col.c8{width:10%}#printArea col.c9{width:12%}
+      #printArea th,#printArea td{border:1px solid #444;padding:3px 4px;text-align:left;vertical-align:top;word-break:break-all;overflow-wrap:anywhere;font-size:11px;background:none;position:static}
+      #printArea th{background:#eee}#printArea td.n{text-align:right;font-weight:bold}
+      #printArea tr{page-break-inside:avoid}#printArea thead{display:table-header-group}
+    }`;
+  let st = document.getElementById('printStyle');
+  if (!st) { st = document.createElement('style'); st.id = 'printStyle'; document.head.appendChild(st); }
+  st.textContent = css;
+  let area = document.getElementById('printArea');
+  if (!area) { area = document.createElement('div'); area.id = 'printArea'; document.body.appendChild(area); }
+  area.innerHTML = pages;
+  const title = document.title;
+  document.title = `待廠商處理_${storeTag()}_${dateTag()}`;
+  const done = () => { document.title = title; area.innerHTML = ''; window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  setTimeout(() => window.print(), 50);
 }
 /** 待廠商處理 → 在雲端主帳號的雲端硬碟建立一份新的 Google 試算表並開啟 */
 async function exportWaitingGSheet(btn) {
