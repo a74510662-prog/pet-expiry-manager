@@ -1051,7 +1051,8 @@ function waitTable(list, { groupTitle = true } = {}) {
 function renderWaiting() {
   const list = Store.listRemovals().filter(isWaiting);
   $('#app').innerHTML = `<h2>🟠 待廠商處理 <small>已下架、等廠商來退貨／換貨；處理完按「處理完成」記錄結果</small></h2>
-    <div class="toolbar"><span class="muted">共 ${list.length} 筆、${sumQty(list)} 件</span><span style="flex:1"></span>
+    <div class="toolbar"><span class="muted">共 ${list.length} 筆、${sumQty(list)} 件</span>
+    ${list.length ? '<label style="font-weight:600;display:flex;gap:6px;align-items:center"><input type="checkbox" class="ck ck-page"> 整頁全選（全部品項）</label>' : ''}<span style="flex:1"></span>
     <button class="btn primary" data-act="add-return">＋ 新增退貨商品</button>
     <button class="btn ghost" data-act="print-waiting">🖨️ 列印（有勾選只印勾選的）</button>
     <button class="btn ghost" data-act="export-gsheet">📄 匯出 Google 試算表（給廠商用）</button></div>
@@ -1582,7 +1583,7 @@ function printWaiting() {
   const pages = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh-Hant')).map(([v, rs]) => `<section>
     <h1>待廠商處理清單　<span>${esc(v)}</span></h1>
     <div class="meta">${store ? '分店：' + esc(store) + '　' : ''}列印日期：${today()}　共 ${rs.length} 筆、${sumQty(rs)} 件</div>
-    <table><thead><tr><th>#</th><th>下架日期</th><th>商品名</th><th>條碼</th><th>品號</th><th>數量</th><th>效期</th><th>下架原因</th><th>備註</th></tr></thead><tbody>
+    <table><colgroup><col class="c1"><col class="c2"><col class="c3"><col class="c4"><col class="c5"><col class="c6"><col class="c7"><col class="c8"><col class="c9"></colgroup><thead><tr><th>#</th><th>下架日期</th><th>商品名</th><th>條碼</th><th>品號</th><th>數量</th><th>效期</th><th>下架原因</th><th>備註</th></tr></thead><tbody>
     ${rs.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.date)}</td><td>${esc(r.name)}</td><td>${esc(r.barcode)}</td><td>${esc(r.itemNo || '')}</td><td class="n">${esc(r.qty)}</td><td>${esc(r.expiry || '')}</td><td>${esc(reasonText(r))}</td><td>${esc(r.note || '')}</td></tr>`).join('')}
     </tbody></table></section>`).join('');
   const html = `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><title>待廠商處理_${esc(storeTag())}_${dateTag()}</title><style>
@@ -1592,8 +1593,10 @@ function printWaiting() {
     h1,.meta{page-break-after:avoid;break-after:avoid}
     h1{font-size:20px;margin:0 0 4px}h1 span{font-size:22px}
     .meta{font-size:13px;margin-bottom:8px}
-    table{width:100%;border-collapse:collapse;font-size:12px}
-    th,td{border:1px solid #444;padding:4px 5px;text-align:left;vertical-align:top}
+    html,body{width:100%}
+    table{width:100%;max-width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}
+    col.c1{width:5%}col.c2{width:11%}col.c3{width:24%}col.c4{width:13%}col.c5{width:8%}col.c6{width:6%}col.c7{width:11%}col.c8{width:10%}col.c9{width:12%}
+    th,td{border:1px solid #444;padding:3px 4px;text-align:left;vertical-align:top;word-break:break-all;overflow-wrap:anywhere}
     th{background:#eee}td.n{text-align:right;font-weight:bold}
     tr{page-break-inside:avoid}thead{display:table-header-group}
   </style></head><body>${pages}</body></html>`;
@@ -1891,6 +1894,10 @@ const ACTIONS = {
   },
 };
 document.addEventListener('change', e => {
+  if (e.target.classList.contains('ck-page')) {
+    $$('#app .ck-one, #app .ck-all').forEach(c => { c.checked = e.target.checked; });
+    return;
+  }
   if (!e.target.classList.contains('ck-all')) return;
   $$('.ck-one', e.target.closest('.vgroup')).forEach(c => { c.checked = e.target.checked; });
 });
